@@ -1,5 +1,7 @@
+import { seasonCard } from '../discord/season-cards.js';
+import { cardMessage } from '../discord/card-message.js';
 import { panels, phasePermissions, chan, overwrites } from '../discord/layout.js';
-import { btn, payload, publish, slotFields } from '../discord/ui.js';
+import { btn, payload, publish, slotFields, fingerprint } from '../discord/ui.js';
 import { syncVoice, join } from './voice.js';
 import { accessExample } from './access-example.js';
 import { evidencePath } from './evidence.js';
@@ -62,21 +64,66 @@ async function syncResult(ctx, m) {
   if (r.reason) embed.addFields({ name: 'Rejection reason', value: r.reason });
   await reviewCard(ctx, 'review/' + m.id + '/' + r.attempt, 'verification', data, r.evidence);
 }
+function noticeCard(ctx, n) {
+  const body = n.content;
+  if (n.channel === 'updates') {
+    if (typeof body === 'object') return seasonCard(ctx, body.season, body.phase, body.champion);
+    // Finish delivering rows queued by earlier releases before a restart.
+    const legacy =
+      /^Season (\d+) • (access|grind|draining|checkin|playoffs|off)(?: • Champion: (.+))?$/s.exec(
+        body,
+      );
+    if (legacy)
+      return legacy[2] === 'checkin' ? null : seasonCard(ctx, legacy[1], legacy[2], legacy[3]);
+    if (/^Season \d+ standings frozen\./.test(body)) return null;
+    const roster = /^(Captains|Auction player pool)\n([\s\S]+)$/.exec(body);
+    if (roster) return payload(roster[1], roster[2]);
+  }
+  return payload(
+    {
+      calling: 'Queue update',
+      updates: 'Season news',
+      adminLogs: 'Staff log',
+      verification: 'Result review',
+      access: 'Access review',
+    }[n.channel] ?? 'Arena Circuit',
+    body,
+  );
+}
+async function refreshOldSeasonCards(ctx) {
+  if (ctx.s.meta('seasonCardsUpdated')) return;
+  const { num } = ctx.s.season(),
+    ch = chan(ctx, 'updates');
+  if (!ch) return;
+  const oldHashes = new Map();
+  for (const phase of ['access', 'grind', 'draining', 'playoffs']) {
+    const oldBody = {
+      ...payload('Season update', 'Season ' + num + ' • ' + phase),
+      allowedMentions: { parse: [], users: [], roles: [] },
+    };
+    oldHashes.set(fingerprint(['container1', oldBody]), phase);
+  }
+  for (const record of ctx.s.all('message')) {
+    const phase = oldHashes.get(record.hash);
+    if (!phase || !record.id.startsWith('notice/') || record.channel !== ch.id) continue;
+    const body = seasonCard(ctx, num, phase);
+    try {
+      await ch.messages.edit(record.message, cardMessage(body, true));
+    } catch (error) {
+      if (error.code !== 10008) throw error;
+    }
+    ctx.s.put('message', { ...record, hash: fingerprint(['container1', body]) });
+  }
+  ctx.s.set('seasonCardsUpdated', true);
+}
 async function flush(ctx) {
   for (const n of ctx.s.all('outbox').sort((a, b) => a.created - b.created)) {
-    await publish(ctx, 'notice/' + n.id, chan(ctx, n.channel), {
-      ...payload(
-        {
-          calling: 'Queue update',
-          updates: 'Season update',
-          adminLogs: 'Staff log',
-          verification: 'Result review',
-          access: 'Access review',
-        }[n.channel] ?? 'Arena Circuit',
-        n.content,
-      ),
-      allowedMentions: { parse: [], users: n.users, roles: n.roles },
-    });
+    const data = noticeCard(ctx, n);
+    if (data)
+      await publish(ctx, 'notice/' + n.id, chan(ctx, n.channel), {
+        ...data,
+        allowedMentions: { parse: [], users: n.users, roles: n.roles },
+      });
     ctx.s.del('outbox', n.id);
   }
   for (const g of ctx.s.all('grant')) {
@@ -163,6 +210,7 @@ export async function sync(ctx) {
     });
   await attempt(() => panels(ctx));
   await attempt(() => flush(ctx));
+  await attempt(() => refreshOldSeasonCards(ctx));
   return errors;
 }
 export async function repairMessages(ctx) {

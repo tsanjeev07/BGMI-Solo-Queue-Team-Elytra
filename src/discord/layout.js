@@ -1,3 +1,4 @@
+import { seasonCard } from './season-cards.js';
 import { ChannelType as T, PermissionFlagsBits as P } from 'discord.js';
 import { payload, btn, publish, board } from './ui.js';
 import { accessExample } from '../services/access-example.js';
@@ -202,18 +203,16 @@ export function panelBodies(ctx) {
       btn('ping', 'Toggle Queue Ping'),
     ),
   };
-  items.report.embeds[0]
-    .setDescription('Open a private ticket with Circuit staff.')
-    .addFields(
-      {
-        name: 'Choose the incident',
-        value: 'Select the match you played, then the player involved.',
-      },
-      {
-        name: 'Share evidence',
-        value: 'Describe what happened. Add screenshots or clips inside your ticket.',
-      },
-    );
+  items.report.embeds[0].setDescription('Open a private ticket with Circuit staff.').addFields(
+    {
+      name: 'Choose the incident',
+      value: 'Select the match you played, then the player involved.',
+    },
+    {
+      name: 'Share evidence',
+      value: 'Describe what happened. Add screenshots or clips inside your ticket.',
+    },
+  );
   items.upload.embeds[0]
     .setDescription('One player from the winning slot submits the result.')
     .addFields({
@@ -266,12 +265,11 @@ export async function panels(ctx) {
       ctx,
       'checkin/' + v.num,
       chan(ctx, 'updates'),
-      payload(
-        'Season ' + v.num + ' check-in',
-        v.phase === 'checkin'
-          ? '**Ranks 1–64 and standby ranks 65–75**\nSelect Check In to confirm you can play in the auction and playoffs.'
-          : 'Check-in closed.',
-        ...(v.phase === 'checkin' ? [btn('check:' + v.num, 'Check In', 3)] : []),
-      ),
+      v.phase === 'checkin'
+        ? seasonCard(ctx, v.num, 'checkin')
+        : payload(
+            'Season ' + v.num + ' check-in closed',
+            'The qualified roster has been confirmed.',
+          ),
     );
 }

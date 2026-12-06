@@ -9,6 +9,7 @@ import { Store } from '../src/storage/store.js';
 import { schema } from '../src/discord/layout.js';
 import { applyMapping, adminAction } from '../src/discord/admin.js';
 import { command } from '../src/discord/commands.js';
+import { payload, publish } from '../src/discord/ui.js';
 import { interact } from '../src/discord/interactions.js';
 import { sync } from '../src/services/sync.js';
 import { recordReaction } from '../src/services/voice.js';
@@ -409,4 +410,42 @@ test('uploaded access screenshot appears inside the same panel after reconciliat
   const posted = ctx.guild.channels.cache.get(ref.channel).messages.cache.get(ref.message).body;
   assert.ok(posted.components[0].components.some((c) => c.content?.includes('9876543210')));
   assert.equal(posted.files[0].name, saved.image);
+});
+
+test('season announcements give a mapped action, upgrade old cards in place and open one check-in', async (t) => {
+  const { ctx, mapChannels, member, send } = server(t);
+  await mapChannels();
+  const admin = member(true),
+    { s, guild, ids } = ctx,
+    ch = guild.channels.cache.get(ids.updates);
+  await send(admin, ids.adminCmd, '+startseason 1');
+  await sync(ctx);
+  const posted = () => [...ch.messages.cache.values()].map((m) => m.body.components[0].components);
+  const entry = posted().find((items) =>
+    items.some((c) => c.content?.includes('Player registration is open')),
+  );
+  assert.ok(entry.some((c) => c.type === 1 && c.components[0].url.endsWith('/' + ids.access)));
+  await send(admin, ids.adminCmd, '+startlb');
+  await sync(ctx);
+  const ranked = posted().find((items) =>
+    items.some((c) => c.content?.includes('Ranked queue is open')),
+  );
+  assert.deepEqual(
+    ranked.find((c) => c.type === 1).components.map((b) => b.url.split('/').at(-1)),
+    [ids.join, ids.leaderboard],
+  );
+  const old = await publish(ctx, 'notice/legacy', ch, {
+    ...payload('Season update', 'Season 1 • grind'),
+    allowedMentions: { parse: [], users: [], roles: [] },
+  });
+  const count = ch.messages.cache.size;
+  s.set('seasonCardsUpdated', false);
+  await sync(ctx);
+  await sync(ctx);
+  assert.equal(ch.messages.cache.size, count);
+  assert.match(JSON.stringify(ch.messages.cache.get(old).body), /Ranked queue is open/);
+  await send(admin, ids.adminCmd, '+stoplb');
+  await sync(ctx);
+  assert.equal(ch.messages.cache.size, count + 1);
+  assert.match(JSON.stringify(posted().at(-1)), /ac:check:1/);
 });

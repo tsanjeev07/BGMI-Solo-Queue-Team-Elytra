@@ -11,7 +11,11 @@ export function cardMessage(input, edit = false) {
   const heading = embed?.title;
   const description = embed?.description ?? content;
   text(
-    [heading ? '-# ARENA CIRCUIT' : '', heading ? '## ' + heading : '', description]
+    [
+      heading ? '-# ' + (embed.author?.name ?? 'Arena Circuit').toUpperCase() : '',
+      heading ? '## ' + heading : '',
+      description,
+    ]
       .filter(Boolean)
       .join('\n') || 'Arena Circuit',
   );

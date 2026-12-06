@@ -202,12 +202,6 @@ export function maybeFreeze(s) {
   season.snapshot = s.ranking().slice(0, 75);
   season.checked = [];
   s.set('season', season);
-  s.notice(
-    'updates',
-    'Season ' +
-      season.num +
-      ' standings frozen. Top 64 and standby ranks 65–75 can check in below.',
-  );
 }
 export function changePhase(s, cmd, arg) {
   const v = s.season();
@@ -240,6 +234,7 @@ export function changePhase(s, cmd, arg) {
     check(v.finalists.length === 64, '64 checked-in players are required.');
     v.phase = 'playoffs';
     s.set('season', v);
+    s.notice('updates', { season: v.num, phase: 'playoffs' });
     const lines = v.finalists.map((p, i) => i + 1 + '. ' + p.ign + ' ' + mention(p.id));
     for (let i = 0; i < 64; i += 16)
       s.notice(
@@ -273,12 +268,12 @@ export function changePhase(s, cmd, arg) {
     s.set('season', { num: v.num, phase: 'off', counter: v.counter });
     s.dirtyBoard();
   }
-  s.notice(
-    'updates',
-    'Season ' +
-      s.season().num +
-      ' • ' +
-      s.season().phase +
-      (cmd === 'endseason' ? ' • Champion: ' + arg : ''),
-  );
+  const current = s.season();
+  // Check-in has its own persistent button panel. Playoffs are announced before the roster.
+  if (!['checkin', 'playoffs'].includes(current.phase))
+    s.notice('updates', {
+      season: current.num,
+      phase: current.phase,
+      champion: cmd === 'endseason' ? arg : undefined,
+    });
 }

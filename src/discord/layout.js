@@ -18,7 +18,7 @@ export const schema = {
   commands: ['cmd-use', 0, 'arena'],
   logs: ['match-logs', 0, 'arena'],
   calling: ['queue-calling', 0, 'arena'],
-  join: ['🔊 JOIN QUEUE', 2, 'arena'],
+  join: ['JOIN QUEUE', 2, 'arena'],
   adminCmd: ['admin-cmds', 0, 'control'],
   adminLogs: ['admin-logs', 0, 'control'],
   approvals: ['access-approvals', 0, 'control'],
@@ -42,7 +42,14 @@ export function overwrites(ctx, key, parent, people = []) {
   const rules = [
     {
       id: guild.id,
-      allow: priv ? [] : [P.ViewChannel, P.ReadMessageHistory],
+      allow: priv
+        ? []
+        : [
+            P.ViewChannel,
+            P.ReadMessageHistory,
+            ...(open ? [P.SendMessages] : []),
+            ...(key === 'access' ? [P.AttachFiles] : []),
+          ],
       deny: [
         ...(priv ? [P.ViewChannel] : []),
         P.Connect,
@@ -121,37 +128,37 @@ export async function structure(ctx) {
     );
     if (key === 'verified') for (const p of s.all('player')) s.put('grant', { id: p.id });
   }
-  for (const [key, [name, type, parent]] of Object.entries(schema)) {
-    if (guild.channels.cache.has(ids[key])) continue;
-    await provision(
-      ctx,
-      key,
-      [...guild.channels.cache.values()].filter(
-        (c) => c.name === name && c.type === type && c.parentId === (ids[parent] ?? null),
-      ),
-      () =>
-        guild.channels.create({
-          name,
-          type,
-          parent: ids[parent],
-          permissionOverwrites: overwrites(ctx, key, parent),
-        }),
-    );
+}
+export function mappingProblems(ctx, ids) {
+  const errors = [];
+  const used = new Set();
+  for (const [key, [name, type]] of Object.entries(schema)) {
+    const c = ctx.guild.channels.cache.get(ids[key]);
+    if (!c || c.type !== type) {
+      errors.push(
+        name +
+          ' needs a ' +
+          (type === 4 ? 'category' : type === 2 ? 'voice channel' : 'text channel') +
+          '.',
+      );
+      continue;
+    }
+    if (used.has(c.id)) errors.push(name + ' must use its own channel.');
+    used.add(c.id);
   }
-  // A replaced role has a new ID. Restore only missing managed role overwrites.
-  for (const [key, [, , parent]] of Object.entries(schema)) {
-    const c = chan(ctx, key);
-    if (parent && c.parentId !== ids[parent])
-      await c.setParent(ids[parent], { lockPermissions: false });
-    for (const r of overwrites(ctx, key, parent)) {
-      if (!c.permissionOverwrites.cache.has(r.id))
-        await c.permissionOverwrites.create(
-          r.id,
-          Object.fromEntries([
-            ...(r.allow ?? []).map((p) => [Object.keys(P).find((k) => P[k] === p), true]),
-            ...(r.deny ?? []).map((p) => [Object.keys(P).find((k) => P[k] === p), false]),
-          ]),
-        );
+  return errors;
+}
+export async function applyPermissions(ctx, ids) {
+  // Manage only mapped channels. Categories may contain unrelated server channels.
+  for (const [key, [, type, parent]] of Object.entries(schema)) {
+    if (type === T.GuildCategory) continue;
+    const c = ctx.guild.channels.cache.get(ids[key]);
+    for (const rule of overwrites({ ...ctx, ids }, key, parent)) {
+      const permissions = Object.fromEntries([
+        ...(rule.allow ?? []).map((bit) => [Object.keys(P).find((k) => P[k] === bit), true]),
+        ...(rule.deny ?? []).map((bit) => [Object.keys(P).find((k) => P[k] === bit), false]),
+      ]);
+      await c.permissionOverwrites.edit(rule.id, permissions);
     }
   }
 }
@@ -166,16 +173,14 @@ export async function phasePermissions(ctx) {
   });
   ctx.s.set('phasePermissions', signature);
 }
-export async function panels(ctx) {
-  const { s } = ctx;
-  renderIfDue(ctx);
+export function panelBodies(ctx) {
   const items = {
     access: payload(
-      '🔐 Player verification',
+      'Player verification',
       'To join ranked matches, send your exact BGMI IGN and permanent UID in this channel. Attach an **uncropped screenshot of your Basic Info screen** to the same message. Both details must be visible.',
     ),
     rules: payload(
-      '🗺️ How to play',
+      'How to play',
       '**1. Join the queue**\nAfter verification, join <#' +
         ctx.ids.join +
         '>. Any player can claim Host with `+roomid <id> <password>`.\n\n**2. Play your slot**\nAt 8/8, the Host makes the draft. Join your assigned BGMI slot and wait for the Host to start.\n\n**3. Submit the result**\nOne player from the winning slot uploads the scoreboard in <#' +
@@ -183,17 +188,17 @@ export async function panels(ctx) {
         '>. An approved win earns 10 points. A loss costs 5 points, down to zero.\n\n**AFK after the draft?** Use `+afk @player`. Five other players must vote within 60 seconds.',
     ),
     upload: payload(
-      '📥 Upload match result',
-      'One player from the **winning slot** should enter the Match ID and attach the end-screen scoreboard. A Circuit Mod will review it.',
+      'Upload match result',
+      'One player from the **winning slot** should select their match and attach the end-screen scoreboard. A Circuit Mod will review it.',
       btn('upload', 'Upload Result', 1),
     ),
     report: payload(
-      '❗ Report a player',
-      'Select **Report Player**, identify the player and describe what happened. Attach screenshots or other proof in the private ticket that opens for you and Circuit staff.',
+      'Report a player',
+      'Select **Report Player**, select your match and the player, then describe what happened. Attach screenshots or other proof in the private ticket that opens for you and Circuit staff.',
       btn('report', 'Report Player', 4),
     ),
     calling: payload(
-      '📣 Queue calls',
+      'Queue calls',
       'Get a ping when players are filling a lobby. Use the button again to turn queue pings off.',
       btn('ping', 'Toggle Queue Ping'),
     ),
@@ -205,7 +210,9 @@ export async function panels(ctx) {
       : { ign: 'Your exact IGN', uid: 'Your BGMI UID' };
     ctx.accessExample = { ign: String(sample.ign), uid: String(sample.uid) };
   }
-  const example = 'bgmi-profile-example.jpg',
+  const example = existsSync(path.join(ctx.data, 'bgmi-profile-example.webp'))
+      ? 'bgmi-profile-example.webp'
+      : 'bgmi-profile-example.jpg',
     image = path.join(ctx.data, example);
   items.access.embeds[0].addFields({
     name: 'Example submission',
@@ -216,7 +223,13 @@ export async function panels(ctx) {
     items.access.embeds[0].setImage('attachment://' + example);
     items.access.files = [{ attachment: image, name: example }];
   }
-  for (const [k, b] of Object.entries(items)) await publish(ctx, 'panel/' + k, chan(ctx, k), b);
+  return items;
+}
+export async function panels(ctx) {
+  const { s } = ctx;
+  renderIfDue(ctx);
+  for (const [k, b] of Object.entries(panelBodies(ctx)))
+    await publish(ctx, 'panel/' + k, chan(ctx, k), b);
   await publish(
     ctx,
     'panel/leaderboard',
@@ -232,7 +245,7 @@ export async function panels(ctx) {
       'checkin/' + v.num,
       chan(ctx, 'updates'),
       payload(
-        '📋 Season ' + v.num + ' check-in',
+        'Season ' + v.num + ' check-in',
         v.phase === 'checkin'
           ? '**Ranks 1–64 and standby ranks 65–75**\nSelect Check In to confirm you can play in the auction and playoffs.'
           : 'Check-in closed.',

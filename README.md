@@ -20,11 +20,13 @@ Use one running instance per data directory. Keep `data/` on persistent writable
 
 ## Access panel example
 
-To display your own example, place `access-example.json` (with string fields `ign` and `uid`) and `bgmi-profile-example.jpg` in the bot’s data directory, then restart. The bot edits the existing access panel. Without these files, it displays the submission format.
+To display your own example, place `access-example.json` (with string fields `ign` and `uid`) and `bgmi-profile-example.webp` (older JPG examples are also supported) in the bot’s data directory, then restart. The bot edits the existing access panel. Without these files, it displays the submission format.
+
+Player stats include the verified profile screenshot when available. Match history lists ten matches per page and lets the viewer select which approved scoreboard to display. Valid access submissions are removed from the access channel after the approval card is posted. Queue join notices expire after ten seconds.
 
 ## First season
 
-1. As an Administrator, run `+setup` in a channel the bot can read. Assign **Circuit Mod** to your staff. After setup, run staff commands in **#admin-cmds**. If setup is interrupted, use `+repair`. If #admin-cmds itself was deleted, an admin can run repair in another visible channel.
+1. As an Administrator, run `+setup` in an existing staff channel. Open **Channel mapping**, choose each purpose and select its existing channel or category. Select **Check mapping**, then **Apply mapping**. Use dedicated channels: applying sets the bot’s access and posting permissions on the selected channels. Existing installations reuse their saved IDs. Assign **Circuit Mod** to staff. Use `+admin` in the mapped admin channel to change mappings, preview panels or run sample queue/result tests. If a mapped channel is deleted, `+repair` opens the mapping panel for a replacement. The bot creates dynamic lobbies, match VCs and report tickets during play.
 2. Run `+startseason 1`. Players post their IGN, UID and one uncropped profile screenshot in **#access**. Staff approve or reject requests in **#access-approvals**. Members can opt into Queue Ping in **#queue-calling**.
 
    ```text
@@ -51,7 +53,7 @@ Join **🔊 JOIN QUEUE**. Verified, eligible players enter the first available q
 
 Leaving after the draft starts a 60-second grace period. Losing Host status happens on disconnect. Another present player must set the room credentials. A draft dodge costs 5 points and a 15-minute cooldown. AFKs use a rolling 24-hour window. Penalties are 5 points and 15 minutes, 5 points and 30 minutes, then 10 points and 2 hours with a staff alert. The points floor is zero.
 
-The winning player selects **Upload Result**, enters their Match ID and attaches one PNG, JPEG or WebP image up to 10 MiB. Their assigned slot is the claimed winner. Staff check the scoreboard in the public read-only verification channel. Approval records the verifier, screenshot and scores. Rejection requires a reason and pings the claiming slot for a new upload. Private slot VCs expire after both are empty for three minutes, independently of match verification.
+The winning player selects **Upload Result**, chooses one of their matches awaiting a result and attaches one PNG, JPEG or WebP image up to 10 MiB. Their assigned slot is the claimed winner. Staff check the scoreboard in the public read-only verification channel. Approval records the verifier, screenshot and scores. Rejection requires a reason and pings the claiming slot for a new upload. Private slot VCs expire after both are empty for three minutes, independently of match verification.
 
 ## Player commands
 
@@ -62,13 +64,13 @@ The winning player selects **Upload Result**, enters their Match ID and attaches
 | `+matches [@player]` | Match history across seasons, ten per page                                                             |
 | `+match S1-001`      | Match state, rosters, Host, room ID and approved evidence when available                               |
 
-**Report Player** opens a private staff ticket. Subsequent reports from that player use their open ticket. Staff can close the ticket with its button.
+**Report Player** lists your played matches. Select a match, another roster member and describe the incident to open a private staff ticket. Subsequent reports from that player use their open ticket. Staff can close the ticket with its button.
 
 ## Staff commands
 
 | Command                                                                                   | Use                                                                            |
 | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `+setup`, `+repair`                                                                       | Administrator only. Provision the server or restore missing managed resources. |
+| `+setup`, `+repair`                                                                       | Administrator only. Map existing channels or repair missing roles and panels. |
 | `+startseason <number>`, `+startlb`, `+stoplb`, `+startplayoffs`, `+endseason <champion>` | Administrator-only season transitions                                          |
 | `+addpts @player <amount> <reason>`, `+rempts @player <amount> <reason>`                  | Adjust seasonal points while the grind is open or draining                     |
 | `+banqueue @player <duration\|perm> <reason>`                                             | Queue ban, for example `30m`, `2h`, `7d`, `1w` or `perm`                       |

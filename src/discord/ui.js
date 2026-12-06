@@ -10,7 +10,7 @@ export const btn = (id, label, style = ButtonStyle.Secondary) =>
 export const row = (...buttons) => new ActionRowBuilder().addComponents(...buttons);
 export const card = (title, description) =>
   new EmbedBuilder()
-    .setAuthor({ name: 'TEAM ELYTRA  /  ARENA CIRCUIT' })
+    .setAuthor({ name: 'Arena Circuit' })
     .setColor(0x921d32)
     .setTitle(title)
     .setDescription(description || '—');
@@ -21,7 +21,7 @@ export const payload = (title, body, ...buttons) => ({
 export const safeMentions = { parse: [] };
 export function board(ctx) {
   const updated = ctx.s.meta('boardUpdated', 0);
-  const data = payload('🏆 Season leaderboard', 'Top 64 players', btn('refresh', 'Refresh'));
+  const data = payload('Season leaderboard', 'Top 64 players', btn('refresh', 'Refresh'));
   data.embeds[0]
     .setImage('attachment://leaderboard.png')
     .setFooter({ text: 'Last updated' })
@@ -50,7 +50,7 @@ export const matchStatus = (state) =>
     cancelled: 'Cancelled',
   })[state] ?? state;
 export function matchCard(m) {
-  const data = payload('⚔️ Match ' + m.id, '**' + matchStatus(m.state) + '**  •  BGMI 4v4 TDM');
+  const data = payload('Match ' + m.id, '**' + matchStatus(m.state) + '**  •  BGMI 4v4 TDM');
   const embed = data.embeds[0];
   embed.addFields(
     { name: 'Host', value: '<@' + m.host + '>', inline: true },
@@ -67,13 +67,10 @@ export function queuePanel(m) {
   const drafting = m.state === 'draft',
     remaining = 8 - m.players.length;
   if (drafting)
-    buttons.push(
-      btn('start:' + m.id, '▶ Start Match', 3),
-      btn('cancel:' + m.id, 'Cancel Draft', 4),
-    );
-  else if (!remaining && m.host) buttons.push(btn('draft:' + m.id, '🎲 Make Draft', 1));
+    buttons.push(btn('start:' + m.id, 'Start Match', 3), btn('cancel:' + m.id, 'Cancel Draft', 4));
+  else if (!remaining && m.host) buttons.push(btn('draft:' + m.id, 'Make Draft', 1));
   const data = payload(
-    '⚔️ Queue Match ' + m.number,
+    'Queue Match ' + m.number,
     '**BGMI 4v4 TDM**  •  **' + m.players.length + '/8 players**  •  ' + m.id,
     ...buttons,
   );

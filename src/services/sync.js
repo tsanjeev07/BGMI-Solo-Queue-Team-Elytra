@@ -12,7 +12,7 @@ async function reviewCard(ctx, key, target, data, file) {
 async function syncAccess(ctx, a) {
   const pending = a.state === 'pending';
   const data = payload(
-    '🔐 Player verification',
+    'Player verification',
     pending
       ? '**Pending review**'
       : '**' + (a.state === 'approved' ? 'Approved' : 'Rejected') + '**',
@@ -42,7 +42,7 @@ async function syncResult(ctx, m) {
         ? 'Approved'
         : 'Cancelled';
   const data = payload(
-    '⚔️ Match result  •  ' + m.id,
+    'Match result  •  ' + m.id,
     '**' + status + '**',
     ...(pending
       ? [
@@ -82,11 +82,12 @@ async function flush(ctx) {
 }
 export async function sync(ctx) {
   if (!ctx.s.meta('configured')) return;
-  if (!ctx.s.meta('styledAccessCards'))
+  if (!ctx.s.meta('mappedAccessCards'))
     ctx.s.tx(() => {
       for (const a of ctx.s.all('access'))
-        if (a.state === 'pending') ctx.s.put('access', { ...a, synced: false });
-      ctx.s.set('styledAccessCards', true);
+        if (a.state === 'pending')
+          ctx.s.put('access', { sourceChannel: ctx.ids.access, ...a, synced: false });
+      ctx.s.set('mappedAccessCards', true);
     });
   const errors = [];
   const attempt = async (fn) => {
@@ -99,6 +100,16 @@ export async function sync(ctx) {
       return false;
     }
   };
+  for (const item of ctx.s.all('temporaryNotice').filter((n) => n.expires <= Date.now()))
+    await attempt(async () => {
+      const channel = ctx.guild.channels.cache.get(item.channel);
+      try {
+        if (channel) await channel.messages.delete(item.id);
+      } catch (err) {
+        if (![10003, 10008].includes(err.code)) throw err;
+      }
+      ctx.s.del('temporaryNotice', item.id);
+    });
   await attempt(() => phasePermissions(ctx));
   for (const member of chan(ctx, 'join')?.members.values() ?? [])
     await attempt(() => join(ctx, member));
@@ -125,6 +136,18 @@ export async function sync(ctx) {
   for (const a of ctx.s.work('access'))
     await attempt(async () => {
       await syncAccess(ctx, a);
+      if (a.sourceChannel) {
+        try {
+          const c = ctx.guild.channels.cache.get(a.sourceChannel);
+          if (c) {
+            const original = await c.messages.fetch(a.id);
+            if (original.author.id === a.player) await original.delete();
+          }
+        } catch (error) {
+          if (error.code !== 10008 && error.code !== 10003) throw error;
+        }
+        delete a.sourceChannel;
+      }
       a.synced = true;
       ctx.s.put('access', a);
     });

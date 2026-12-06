@@ -71,7 +71,7 @@ client.on(Events.MessageCreate, (msg) => {
     .finally(reconcile);
 });
 client.on(Events.InteractionCreate, (i) => {
-  if (!ctx || (!i.isButton() && !i.isModalSubmit())) return;
+  if (!ctx || (!i.isButton() && !i.isModalSubmit() && !i.isAnySelectMenu())) return;
   void interact(ctx, i, run)
     .catch(async (e) => {
       const body = { content: String(e.message).slice(0, 1000) };

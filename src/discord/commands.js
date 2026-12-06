@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { requireThat as check } from '../storage/store.js';
-import { eligible, changePhase, mention } from '../domain/circuit.js';
+import { changePhase, mention } from '../domain/circuit.js';
 import { currentLobby, isQueue, cancelMatch, repairVoice } from '../services/voice.js';
 import { structure, isAdmin, isMod } from './layout.js';
 import { repairMessages, repairTickets, sync } from '../services/sync.js';
-import { payload, btn, board, matchCard, matchStatus } from './ui.js';
-import { saveImage, evidencePath } from '../services/evidence.js';
+import { payload, board, matchCard } from './ui.js';
+import { adminPanel } from './admin.js';
+import { history, historyPage, attachImage } from './pickers.js';
+import { mappingProblems, applyPermissions } from './layout.js';
+import { saveImage } from '../services/evidence.js';
 
 const targetId = (a) => a?.match(/^<@!?(\d+)>$/)?.[1];
 const phaseCmd = ['startseason', 'startlb', 'stoplb', 'startplayoffs', 'endseason'];
@@ -19,30 +22,6 @@ const staffCmd = [
   'forcecancel',
   'sethost',
 ];
-function history(s, id) {
-  return s
-    .all('match')
-    .filter((m) => m.started && m.slots.flat().includes(id))
-    .sort((a, b) => b.started - a.started);
-}
-export function page(s, player, owner, n = 0) {
-  const games = history(s, player),
-    pages = Math.max(1, Math.ceil(games.length / 10));
-  n = Math.min(pages - 1, Math.max(0, n));
-  const button = (name, offset) =>
-    btn('page:' + player + ':' + owner + ':' + (n + offset), name).setDisabled(
-      n + offset < 0 || n + offset >= pages,
-    );
-  return payload(
-    '📋 Match history • ' + (n + 1) + '/' + pages,
-    games
-      .slice(10 * n, 10 * n + 10)
-      .map((m) => '**' + m.id + '**  •  ' + matchStatus(m.state))
-      .join('\n') || 'No matches.',
-    button('Prev', -1),
-    button('Next', 1),
-  );
-}
 async function access(ctx, msg) {
   check(['access', 'grind'].includes(ctx.s.season().phase), 'Access submissions are closed.');
   check(!ctx.s.get('player', msg.author.id), 'You already have Circuit Access.');
@@ -57,8 +36,15 @@ async function access(ctx, msg) {
     'You already have a pending request.',
   );
   const image = await saveImage(ctx, msg.attachments.first());
-  ctx.s.put('access', { id: msg.id, player: msg.author.id, ign, uid, image, state: 'pending' });
-  await msg.react('📨');
+  ctx.s.put('access', {
+    id: msg.id,
+    sourceChannel: msg.channelId,
+    player: msg.author.id,
+    ign,
+    uid,
+    image,
+    state: 'pending',
+  });
 }
 function audit(ctx, id, cmd, details) {
   ctx.s.notice('adminLogs', mention(id) + ' +' + cmd + ' ' + details);
@@ -153,24 +139,22 @@ export async function command(ctx, msg) {
   if (!msg.content.startsWith('+')) return;
   const [raw, ...args] = msg.content.slice(1).trim().split(/\s+/),
     cmd = raw.toLowerCase();
-  if (cmd === 'setup' || cmd === 'repair') {
+  if (['setup', 'repair', 'admin'].includes(cmd)) {
     check(isAdmin(msg.member), 'Administrator permission required.');
-    if (cmd === 'setup')
-      check(
-        !s.meta('configured') && !s.meta('setupStarted'),
-        'Already configured or partially set up. Use +repair.',
-      );
-    if (cmd === 'repair') check(s.meta('setupStarted'), 'Run +setup first.');
-    if (s.meta('configured') && cmd === 'repair' && ctx.guild.channels.cache.has(ids.adminCmd))
-      check(msg.channelId === ids.adminCmd, 'Use #admin-cmds.');
-    s.set('setupStarted', true);
-    await structure(ctx);
-    s.set('configured', true);
-    if (cmd === 'repair') {
-      await repairMessages(ctx);
-      await repairTickets(ctx);
-      for (const m of s.work('match')) await repairVoice(ctx, m);
+    if (s.meta('configured') && ctx.guild.channels.cache.has(ids.adminCmd)) {
+      if (cmd === 'setup') throw new Error('Already configured. Use +admin or +repair.');
+      check(msg.channelId === ids.adminCmd, 'Use the mapped admin command channel.');
     }
+    if (cmd !== 'repair' || mappingProblems(ctx, ctx.ids).length) {
+      s.set('setupStarted', true);
+      await msg.reply(adminPanel());
+      return;
+    }
+    await structure(ctx);
+    await applyPermissions(ctx, ids);
+    await repairMessages(ctx);
+    await repairTickets(ctx);
+    for (const m of s.work('match')) await repairVoice(ctx, m);
     audit(ctx, id, cmd, '');
     const errors = await sync(ctx);
     await msg.reply(
@@ -232,10 +216,7 @@ export async function command(ctx, msg) {
     const m = s.get('match', args[0]?.toUpperCase() ?? '');
     check(m?.started, 'Match not found.');
     const b = matchCard(m);
-    if (m.state === 'complete') {
-      b.files = [evidencePath(ctx, m.result.evidence)];
-      b.embeds[0].setImage('attachment://' + m.result.evidence);
-    }
+    if (m.state === 'complete') attachImage(ctx, b, m.result.evidence);
     await msg.reply(b);
     return;
   }
@@ -243,7 +224,7 @@ export async function command(ctx, msg) {
   check(target, 'Mention a player.');
   const p = s.player(target);
   if (cmd === 'matches') {
-    await msg.reply(page(s, target, id));
+    await msg.reply(historyPage(ctx, target, id));
     return;
   }
   const season = s.season(),
@@ -275,5 +256,10 @@ export async function command(ctx, msg) {
       value: p.cooldown > Date.now() ? '<t:' + Math.floor(p.cooldown / 1000) + ':R>' : 'None',
     },
   );
+  const image =
+    p.profileImage ??
+    s.all('access').find((a) => a.player === target && a.state === 'approved')?.image;
+  if (!attachImage(ctx, stats, image))
+    stats.embeds[0].setFooter({ text: 'Verified profile screenshot unavailable.' });
   await msg.reply(stats);
 }

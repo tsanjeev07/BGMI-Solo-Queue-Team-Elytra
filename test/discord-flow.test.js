@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Collection } from 'discord.js';
 import { Store } from '../src/storage/store.js';
+import { schema } from '../src/discord/layout.js';
+import { applyMapping, adminAction } from '../src/discord/admin.js';
 import { command } from '../src/discord/commands.js';
 import { interact } from '../src/discord/interactions.js';
 import { sync } from '../src/services/sync.js';
@@ -54,6 +56,7 @@ function server(t) {
       const msg = {
         id: uid(),
         body,
+        delete: async () => c.messages.cache.delete(msg.id),
         pin: async () => {
           msg.pinned = true;
         },
@@ -68,6 +71,7 @@ function server(t) {
       if (!m) throw Object.assign(new Error('Missing message'), { code: 10008 });
       return m;
     };
+    c.messages.delete = async (id) => c.messages.cache.delete(id);
     c.messages.edit = async (id, body) => {
       const m = await c.messages.fetch(id);
       m.body = body;
@@ -101,6 +105,16 @@ function server(t) {
     rmSync(data, { recursive: true, force: true });
   });
   const ctx = { s, guild, data, ids: {} };
+  async function mapChannels() {
+    const ids = {};
+    for (const [key, [name, type, parent]] of Object.entries(schema)) {
+      const c = await guild.channels.create({ name, type, parent: ids[parent] });
+      ids[key] = c.id;
+    }
+    s.set('mappingDraft', ids);
+    await applyMapping(ctx);
+    await sync(ctx);
+  }
   function send(m, channelId, content) {
     return command(ctx, {
       member: m,
@@ -132,11 +146,11 @@ function server(t) {
       async (fn) => fn(),
     );
   }
-  return { ctx, member, send, click };
+  return { ctx, member, send, click, mapChannels };
 }
 
 test('server bootstrap, role checks, 8-player queue, host buttons, approval and repair through normal handlers', async (t) => {
-  const { ctx, member, send, click } = server(t),
+  const { ctx, member, send, click, mapChannels } = server(t),
     { s, guild, ids } = ctx,
     admin = member(true);
   writeFileSync(
@@ -145,6 +159,8 @@ test('server bootstrap, role checks, 8-player queue, host buttons, approval and 
   );
   writeFileSync(path.join(ctx.data, 'bgmi-profile-example.jpg'), 'test fixture');
   await send(admin, 'bootstrap', '+setup');
+  assert.equal(guild.channels.cache.size, 0);
+  await mapChannels();
   function posted(key) {
     const ref = s.get('message', key);
     return guild.channels.cache.get(ref.channel).messages.cache.get(ref.message).body;
@@ -162,6 +178,15 @@ test('server bootstrap, role checks, 8-player queue, host buttons, approval and 
     initialId = oldLeaderboard.message;
   guild.channels.cache.delete(oldRules);
   guild.channels.cache.get(ids.leaderboard).messages.cache.delete(initialId);
+  await send(admin, ids.adminCmd, '+repair');
+  assert.equal(guild.channels.cache.size, channels - 1);
+  const replacement = await guild.channels.create({
+    name: 'rules-replacement',
+    type: 0,
+    parent: ids.arena,
+  });
+  s.set('mappingDraft', { rules: replacement.id });
+  await applyMapping(ctx);
   await send(admin, ids.adminCmd, '+repair');
   assert.equal(guild.channels.cache.size, channels);
   assert.notEqual(ids.rules, oldRules);
@@ -229,10 +254,12 @@ test('server bootstrap, role checks, 8-player queue, host buttons, approval and 
 });
 
 test('AFK quorum reopens one slot, disconnects the target, and allows only one refund', async (t) => {
-  const { ctx, member, send, click } = server(t);
+  const { ctx, member, send, click, mapChannels } = server(t);
   const { s, guild, ids } = ctx,
     admin = member(true);
   await send(admin, 'bootstrap', '+setup');
+  assert.equal(guild.channels.cache.size, 0);
+  await mapChannels();
   await send(admin, ids.adminCmd, '+startseason 1');
   await send(admin, ids.adminCmd, '+startlb');
   const team = [];
@@ -267,5 +294,57 @@ test('AFK quorum reopens one slot, disconnects the target, and allows only one r
   await assert.rejects(
     () => send(admin, ids.adminCmd, '+clearafk <@' + target.id + '>'),
     /No refundable/,
+  );
+});
+
+test('access cleanup waits for successful private forwarding and keeps profile evidence', async (t) => {
+  const { ctx, mapChannels, click, member } = server(t);
+  await mapChannels();
+  const { s, guild, ids } = ctx,
+    player = member(),
+    admin = member(true);
+  const access = guild.channels.cache.get(ids.access),
+    approvals = guild.channels.cache.get(ids.approvals);
+  let deleted = false;
+  access.messages.cache.set('original', {
+    id: 'original',
+    author: player,
+    delete: async () => {
+      deleted = true;
+    },
+  });
+  s.put('access', {
+    id: 'original',
+    sourceChannel: access.id,
+    player: player.id,
+    ign: 'Test',
+    uid: '1234567',
+    image: 'profile.png',
+    state: 'pending',
+  });
+  const send = approvals.send;
+  approvals.send = async () => {
+    throw new Error('Simulated upload failure');
+  };
+  assert.deepEqual(await sync(ctx), ['Simulated upload failure']);
+  assert.equal(deleted, false);
+  approvals.send = send;
+  await sync(ctx);
+  assert.equal(deleted, true);
+  await click(admin, 'accessyes:original', s.get('message', 'access/original'));
+  assert.equal(s.player(player.id).profileImage, 'profile.png');
+});
+test('admin testing is restricted and operates independently of production records', async (t) => {
+  const { ctx, member } = server(t);
+  const responses = [];
+  const i = { member: member(true), reply: async (data) => responses.push(data) };
+  await adminAction(ctx, i, 'queue');
+  await adminAction(ctx, i, 'result');
+  assert.equal(responses.length, 2);
+  assert.deepEqual(ctx.s.all('player'), []);
+  assert.deepEqual(ctx.s.all('match'), []);
+  await assert.rejects(
+    () => adminAction(ctx, { ...i, member: member() }, 'result'),
+    /Administrator/,
   );
 });

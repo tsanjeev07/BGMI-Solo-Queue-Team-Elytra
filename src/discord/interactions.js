@@ -11,8 +11,9 @@ import { verify, split, unlock, decide, submitResult } from '../domain/circuit.j
 import { saveImage } from '../services/evidence.js';
 import { inLobby } from '../services/voice.js';
 import { isMod, overwrites } from './layout.js';
-import { page } from './commands.js';
-import { board, payload, btn, publish } from './ui.js';
+import { adminAction } from './admin.js';
+import { select, matchPicker, requirePlayed, historyPage } from './pickers.js';
+import { board, payload, btn, publish, row } from './ui.js';
 const ephemeral = { flags: MessageFlags.Ephemeral };
 const field = (id, label, max, paragraph = false) =>
   new LabelBuilder().setLabel(label).setTextInputComponent(
@@ -30,7 +31,6 @@ export function modal(action, key, attempt) {
     return b
       .setTitle('Upload winning scoreboard')
       .addLabelComponents(
-        field('match', 'Match ID (example: S1-001)', 32),
         new LabelBuilder()
           .setLabel('End-screen scoreboard')
           .setFileUploadComponent(
@@ -44,7 +44,7 @@ export function modal(action, key, attempt) {
   if (action === 'report')
     return b
       .setTitle('Report a player')
-      .addLabelComponents(field('detail', 'Player and reason for report', 1200, true));
+      .addLabelComponents(field('detail', 'Describe what happened', 1200, true));
   return b.setTitle('Reject submission').addLabelComponents(field('reason', 'Reason', 500, true));
 }
 function source(ctx, i, key) {
@@ -60,21 +60,43 @@ export async function interact(ctx, i, run) {
     { s } = ctx,
     id = i.user.id;
   const mod = () => check(isMod(ctx, i.member), 'Circuit Mod permission required.');
-  if (i.isButton() && ['no', 'accessno', 'upload', 'report'].includes(action)) {
-    if (action === 'upload' || action === 'report') source(ctx, i, 'panel/' + action);
-    else {
-      mod();
-      source(ctx, i, action === 'no' ? 'review/' + key + '/' + more : 'access/' + key);
-    }
-    if (action === 'upload')
-      check(['grind', 'draining'].includes(s.season().phase), 'Result uploads are closed.');
-    await i.showModal(modal(action, key, more));
-    return;
+  if (action === 'admin') return adminAction(ctx, i, key, more, run);
+  if (i.isButton() && ['upload', 'report'].includes(action)) {
+    source(ctx, i, 'panel/' + action);
+    return i.reply({ ...matchPicker(s, id, action), ...ephemeral });
   }
-  if (action === 'page') {
-    check(more === id, 'Only the player who requested this page can navigate it.');
-    await i.update(page(s, key, id, Number(last)));
-    return;
+  if (action === 'list') return i.update(matchPicker(s, id, key, Number(more)));
+  if (action === 'pick') {
+    const m = requirePlayed(s, i.values[0], id, key);
+    if (key === 'upload') return i.showModal(modal('upload', m.id));
+    const options = m.slots
+      .flat()
+      .filter((p) => p !== id)
+      .map((p) => ({ label: s.get('player', p)?.ign ?? p, value: p }));
+    return i.update({
+      content: 'Select the player in ' + m.id + '.',
+      embeds: [],
+      components: [row(select('subject:' + m.id, 'Reported player', options))],
+    });
+  }
+  if (action === 'subject') {
+    const m = requirePlayed(s, key, id, 'report'),
+      target = i.values[0];
+    check(
+      target !== id && m.slots.flat().includes(target),
+      'Choose another player from this match.',
+    );
+    return i.showModal(modal('report', m.id, target));
+  }
+  if (i.isButton() && ['no', 'accessno'].includes(action)) {
+    mod();
+    source(ctx, i, action === 'no' ? 'review/' + key + '/' + more : 'access/' + key);
+    return i.showModal(modal(action, key, more));
+  }
+  if (action === 'page' || action === 'gallery') {
+    check(more === id, 'Only the player who requested this history can navigate it.');
+    await i.deferUpdate();
+    return i.editReply(historyPage(ctx, key, id, Number(last), i.values?.[0]));
   }
   await i.deferReply(ephemeral);
   await run(async () => {
@@ -111,18 +133,29 @@ export async function interact(ctx, i, run) {
       return;
     }
     if (action === 'form' && key === 'upload') {
-      const matchId = i.fields.getTextInputValue('match').trim().toUpperCase(),
-        m = s.get('match', matchId);
-      check(
-        m?.state === 'playing' && m.slots.flat().includes(id),
-        'Enter an open match you played in.',
-      );
+      const matchId = more ?? '',
+        m = requirePlayed(s, matchId, id, 'upload');
+
       const file = await saveImage(ctx, i.fields.getUploadedFiles('image', true).first());
       s.tx(() => submitResult(s, m, id, file));
       await i.editReply('Scoreboard submitted for ' + matchId + '.');
       return;
     }
     if (action === 'form' && key === 'report') {
+      const m = requirePlayed(s, more ?? '', id, 'report');
+      check(last !== id && m.slots.flat().includes(last), 'Choose a player from this match.');
+      const detail =
+        'Match: ' +
+        m.id +
+        '\nReported player: <@' +
+        last +
+        '>\nRoster: ' +
+        m.slots
+          .flat()
+          .map((p) => '<@' + p + '>')
+          .join(' ') +
+        '\n' +
+        i.fields.getTextInputValue('detail');
       let t = s.get('ticket', id),
         c = ctx.guild.channels.cache.get(t?.channel);
       if (!c) {
@@ -137,17 +170,13 @@ export async function interact(ctx, i, run) {
         });
         t = s.put('ticket', { ...t, id, channel: c.id });
       }
-      (t.notes ??= []).push({ id: i.id, text: i.fields.getTextInputValue('detail') });
+      (t.notes ??= []).push({ id: i.id, text: detail });
       s.put('ticket', t);
       await publish(
         ctx,
         'ticket/' + i.id,
         c,
-        payload(
-          'Player report',
-          '<@' + id + '>\n' + i.fields.getTextInputValue('detail'),
-          btn('close:' + id, 'Close ticket'),
-        ),
+        payload('Player report', '<@' + id + '>\n' + detail, btn('close:' + id, 'Close ticket')),
       );
       await i.editReply('Your private ticket: <#' + c.id + '>');
       return;
@@ -170,7 +199,8 @@ export async function interact(ctx, i, run) {
       check(a?.state === 'pending', 'Access request already handled.');
       s.tx(() => {
         if (approve) {
-          verify(s, a.player, a.ign, a.uid);
+          const player = verify(s, a.player, a.ign, a.uid);
+          s.put('player', { ...player, profileImage: a.image });
           s.put('grant', { id: a.player });
           s.notice('calling', 'Welcome <@' + a.player + '> • ' + a.ign + ' is verified.', [
             a.player,

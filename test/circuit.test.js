@@ -1,3 +1,5 @@
+import { matchPicker, requirePlayed, historyPage } from '../src/discord/pickers.js';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -193,7 +195,7 @@ test('Discord components serialize, queue passwords stay in private channels, st
   const review = overwrites(ctx, 'verification', 'arena').find((p) => p.id === 'guild');
   assert.ok(review.allow.includes(P.ViewChannel));
   assert.ok(review.deny.includes(P.SendMessages));
-  assert.equal(modal('upload').toJSON().components[1].component.type, 19);
+  assert.equal(modal('upload', 'S1-001').toJSON().components[0].component.type, 19);
   assert.equal(modal('no', 'S1-001', '2').toJSON().custom_id, 'ac:form:no:S1-001:2');
   const m = game(ctx.s);
   m.state = 'draft';
@@ -233,4 +235,35 @@ test('force-cancelling the last pending match unblocks check-in', (t) => {
   ctx.s.tx(() => cancelMatch(ctx, m, 'mod'));
   assert.equal(ctx.s.season().phase, 'checkin');
   assert.equal(ctx.s.get('match', m.id).state, 'cancelled');
+});
+
+test('match selection paginates, filters by roster and rejects stale or foreign submissions', (t) => {
+  const ctx = fixture(t),
+    { s } = ctx;
+  for (let i = 0; i < 27; i++) {
+    const m = game(s);
+    m.started = i + 1;
+    s.put('match', m);
+  }
+  const all = s.all('match'),
+    id = all[0].host;
+  assert.equal(
+    matchPicker(s, id, 'upload').components[0].toJSON().components[0].options.length,
+    25,
+  );
+  assert.equal(
+    matchPicker(s, id, 'report', 1).components[0].toJSON().components[0].options.length,
+    2,
+  );
+  assert.throws(() => requirePlayed(s, all[0].id, 'outsider', 'report'));
+  const m = all[0];
+  m.state = 'complete';
+  m.result = { evidence: 'score.png' };
+  s.put('match', m);
+  assert.throws(() => requirePlayed(s, m.id, id, 'upload'));
+  mkdirSync(path.join(ctx.data, 'evidence'));
+  writeFileSync(path.join(ctx.data, 'evidence', 'score.png'), 'test');
+  const gallery = historyPage(ctx, id, id, 2, m.id);
+  assert.equal(gallery.embeds[0].toJSON().image.url, 'attachment://score.png');
+  assert.equal(historyPage(ctx, id, id, 0).files, undefined);
 });

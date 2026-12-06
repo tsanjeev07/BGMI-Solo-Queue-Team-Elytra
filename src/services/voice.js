@@ -9,6 +9,7 @@ import {
   maybeFreeze,
 } from '../domain/circuit.js';
 import { overwrites, chan } from '../discord/layout.js';
+import { attachImage } from '../discord/pickers.js';
 import { publish, queuePanel, payload, matchCard } from '../discord/ui.js';
 
 const lobbyStates = ['queue', 'draft', 'starting'];
@@ -77,7 +78,21 @@ export async function join(ctx, member) {
     ReadMessageHistory: true,
     AddReactions: true,
   });
-  if (member.voice.channelId === ctx.ids.join) await member.voice.setChannel(c);
+  if (member.voice.channelId === ctx.ids.join) {
+    await member.voice.setChannel(c);
+    const notice = await c.send({
+      content: s.player(id).ign + ' joined · ' + m.players.length + '/8 players',
+      allowedMentions: { parse: [] },
+    });
+    s.put('temporaryNotice', { id: notice.id, channel: c.id, expires: Date.now() + 10000 });
+    setTimeout(
+      () =>
+        notice.delete().catch((err) => {
+          if (![10003, 10008].includes(err.code)) console.error('[queue notice]', err.message);
+        }),
+      10000,
+    ).unref();
+  }
 }
 async function vote(ctx, m, c, now) {
   if (!m.vote) return;
@@ -90,7 +105,7 @@ async function vote(ctx, m, c, now) {
       'AFK vote',
       'Target: <@' +
         v.target +
-        '> • Five other roster members must vote ✅ by <t:' +
+        '> • Five other roster members must use the check-mark reaction by <t:' +
         Math.floor(v.until / 1000) +
         ':T>.',
     ),
@@ -284,7 +299,11 @@ export async function syncVoice(ctx, m) {
   else {
     if (m.state === 'starting') await starting(ctx, m);
     if (m.vc || m.slot0 || m.slot1) await cleanup(ctx, m);
-    if (m.started) await publish(ctx, 'log/' + m.id, chan(ctx, 'logs'), matchCard(m));
+    if (m.started) {
+      const message = matchCard(m);
+      if (m.state === 'complete') attachImage(ctx, message, m.result.evidence);
+      await publish(ctx, 'log/' + m.id, chan(ctx, 'logs'), message);
+    }
   }
 }
 export function cancelMatch(ctx, m, actor) {

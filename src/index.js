@@ -1,3 +1,5 @@
+import { payload } from './discord/ui.js';
+import { cardMessage } from './discord/card-message.js';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { Client, GatewayIntentBits as I, Partials, Events, MessageFlags } from 'discord.js';
@@ -67,17 +69,21 @@ client.on(Events.MessageCreate, (msg) => {
   )
     return;
   void run(() => command(ctx, msg))
-    .catch((e) => msg.reply(String(e.message).slice(0, 1000)).catch(console.error))
+    .catch((e) =>
+      msg
+        .reply(cardMessage(payload('Command needs attention', String(e.message).slice(0, 1000))))
+        .catch(console.error),
+    )
     .finally(reconcile);
 });
 client.on(Events.InteractionCreate, (i) => {
   if (!ctx || (!i.isButton() && !i.isModalSubmit() && !i.isAnySelectMenu())) return;
   void interact(ctx, i, run)
     .catch(async (e) => {
-      const body = { content: String(e.message).slice(0, 1000) };
+      const body = payload('Action needs attention', String(e.message).slice(0, 1000));
       try {
-        if (i.deferred || i.replied) await i.editReply(body);
-        else await i.reply({ ...body, flags: MessageFlags.Ephemeral });
+        if (i.deferred || i.replied) await i.editReply(cardMessage(body, true));
+        else await i.reply(cardMessage({ ...body, flags: MessageFlags.Ephemeral }));
       } catch (err) {
         console.error('[interaction]', err.message);
       }

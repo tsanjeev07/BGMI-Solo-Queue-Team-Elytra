@@ -1,3 +1,4 @@
+import { cardMessage } from './card-message.js';
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } from 'discord.js';
 import { createHash } from 'node:crypto';
 import { boardPath } from '../services/leaderboard.js';
@@ -104,14 +105,14 @@ export function fingerprint(value) {
 export async function publish(ctx, key, channel, body, version = body, pin = false) {
   if (!channel) throw new Error('Missing Discord channel for ' + key + '. Run +repair.');
   const { s } = ctx,
-    hash = fingerprint(version),
+    hash = fingerprint(['container1', version]),
     old = s.get('message', key);
   if (old?.channel === channel.id && old.hash === hash && (!pin || old.pinned)) return old.message;
   let msg;
   if (old?.channel === channel.id) {
     try {
       msg = await channel.messages.edit(old.message, {
-        ...body,
+        ...cardMessage(body, true),
         allowedMentions: body.allowedMentions ?? safeMentions,
       });
     } catch (e) {
@@ -120,7 +121,7 @@ export async function publish(ctx, key, channel, body, version = body, pin = fal
   }
   if (!msg)
     msg = await channel.send({
-      ...body,
+      ...cardMessage(body),
       allowedMentions: body.allowedMentions ?? safeMentions,
       nonce: fingerprint([channel.id, key, old?.message]).slice(0, 24),
       enforceNonce: true,

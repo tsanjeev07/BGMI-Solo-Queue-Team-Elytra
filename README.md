@@ -20,7 +20,7 @@ Use one running instance per data directory. Keep `data/` on persistent writable
 
 ## Access panel example
 
-To display your own example, place `access-example.json` (with string fields `ign` and `uid`) and `bgmi-profile-example.webp` (older JPG examples are also supported) in the bot’s data directory, then restart. The bot edits the existing access panel. Without these files, it displays the submission format.
+The deployment ZIP includes the example screenshot in `assets/access-example/`. Extract it in the bot root, beside `index.js`. Existing installations keep their `.env` and `data/`. For a Git-only installation or to change the example, run `+admin`, select **Set access example**, enter the IGN and UID, and upload the BGMI Basic Info screenshot. The bot saves the example locally and refreshes the access card. Use `+repair` to restore a missing attachment. Previous WebP and JPG examples in the data directory are also supported.
 
 Player stats include the verified profile screenshot when available. Match history lists ten matches per page and lets the viewer select which approved scoreboard to display. Valid access submissions are removed from the access channel after the approval card is posted. Queue join notices expire after ten seconds.
 

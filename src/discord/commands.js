@@ -1,3 +1,4 @@
+import { cardMessage } from './card-message.js';
 import { randomUUID } from 'node:crypto';
 import { requireThat as check } from '../storage/store.js';
 import { changePhase, mention } from '../domain/circuit.js';
@@ -147,7 +148,7 @@ export async function command(ctx, msg) {
     }
     if (cmd !== 'repair' || mappingProblems(ctx, ctx.ids).length) {
       s.set('setupStarted', true);
-      await msg.reply(adminPanel());
+      await msg.reply(cardMessage(adminPanel(ctx)));
       return;
     }
     await structure(ctx);
@@ -158,9 +159,11 @@ export async function command(ctx, msg) {
     audit(ctx, id, cmd, '');
     const errors = await sync(ctx);
     await msg.reply(
-      errors.length
-        ? 'Structure saved. Discord sync needs attention: ' + errors[0].slice(0, 1000)
-        : 'Server structure ready.',
+      cardMessage(
+        errors.length
+          ? 'Structure saved. Discord sync needs attention: ' + errors[0].slice(0, 1000)
+          : 'Server structure ready.',
+      ),
     );
     return;
   }
@@ -176,7 +179,14 @@ export async function command(ctx, msg) {
     if (cmd === 'endseason')
       check(args.join(' ').length <= 100, 'Champion name must be 1–100 characters.');
     s.tx(() => staff(ctx, cmd, args, id));
-    await msg.react('✅');
+    await msg.reply(
+      cardMessage(
+        payload(
+          'Staff action recorded',
+          '`+' + cmd + '` completed. See <#' + ids.adminLogs + '> for details.',
+        ),
+      ),
+    );
     return;
   }
   if (cmd === 'roomid' || cmd === 'afk') {
@@ -209,7 +219,7 @@ export async function command(ctx, msg) {
   if (!['stats', 'lb', 'matches', 'match'].includes(cmd)) return;
   check(msg.channelId === ids.commands, 'Use #cmd-use.');
   if (cmd === 'lb') {
-    await msg.reply(board(ctx));
+    await msg.reply(cardMessage(board(ctx)));
     return;
   }
   if (cmd === 'match') {
@@ -217,14 +227,14 @@ export async function command(ctx, msg) {
     check(m?.started, 'Match not found.');
     const b = matchCard(m);
     if (m.state === 'complete') attachImage(ctx, b, m.result.evidence);
-    await msg.reply(b);
+    await msg.reply(cardMessage(b));
     return;
   }
   const target = args.length ? targetId(args[0]) : id;
   check(target, 'Mention a player.');
   const p = s.player(target);
   if (cmd === 'matches') {
-    await msg.reply(historyPage(ctx, target, id));
+    await msg.reply(cardMessage(historyPage(ctx, target, id)));
     return;
   }
   const season = s.season(),
@@ -261,5 +271,5 @@ export async function command(ctx, msg) {
     s.all('access').find((a) => a.player === target && a.state === 'approved')?.image;
   if (!attachImage(ctx, stats, image))
     stats.embeds[0].setFooter({ text: 'Verified profile screenshot unavailable.' });
-  await msg.reply(stats);
+  await msg.reply(cardMessage(stats));
 }

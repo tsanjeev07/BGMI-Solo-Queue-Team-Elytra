@@ -1,3 +1,4 @@
+import { cardMessage } from './card-message.js';
 import {
   ModalBuilder,
   LabelBuilder,
@@ -63,9 +64,9 @@ export async function interact(ctx, i, run) {
   if (action === 'admin') return adminAction(ctx, i, key, more, run);
   if (i.isButton() && ['upload', 'report'].includes(action)) {
     source(ctx, i, 'panel/' + action);
-    return i.reply({ ...matchPicker(s, id, action), ...ephemeral });
+    return i.reply(cardMessage({ ...matchPicker(s, id, action), ...ephemeral }));
   }
-  if (action === 'list') return i.update(matchPicker(s, id, key, Number(more)));
+  if (action === 'list') return i.update(cardMessage(matchPicker(s, id, key, Number(more)), true));
   if (action === 'pick') {
     const m = requirePlayed(s, i.values[0], id, key);
     if (key === 'upload') return i.showModal(modal('upload', m.id));
@@ -73,11 +74,16 @@ export async function interact(ctx, i, run) {
       .flat()
       .filter((p) => p !== id)
       .map((p) => ({ label: s.get('player', p)?.ign ?? p, value: p }));
-    return i.update({
-      content: 'Select the player in ' + m.id + '.',
-      embeds: [],
-      components: [row(select('subject:' + m.id, 'Reported player', options))],
-    });
+    return i.update(
+      cardMessage(
+        {
+          content: 'Select the player in ' + m.id + '.',
+          embeds: [],
+          components: [row(select('subject:' + m.id, 'Reported player', options))],
+        },
+        true,
+      ),
+    );
   }
   if (action === 'subject') {
     const m = requirePlayed(s, key, id, 'report'),
@@ -96,7 +102,7 @@ export async function interact(ctx, i, run) {
   if (action === 'page' || action === 'gallery') {
     check(more === id, 'Only the player who requested this history can navigate it.');
     await i.deferUpdate();
-    return i.editReply(historyPage(ctx, key, id, Number(last), i.values?.[0]));
+    return i.editReply(cardMessage(historyPage(ctx, key, id, Number(last), i.values?.[0]), true));
   }
   await i.deferReply(ephemeral);
   await run(async () => {
@@ -106,7 +112,7 @@ export async function interact(ctx, i, run) {
           [ctx.ids.commands, ctx.ids.leaderboard].includes(i.channelId),
         'Use #cmd-use or #leaderboard.',
       );
-      await i.editReply(board(ctx));
+      await i.editReply(cardMessage(board(ctx), true));
       return;
     }
     if (action === 'ping') {
@@ -115,7 +121,7 @@ export async function interact(ctx, i, run) {
         has = i.member.roles.cache.has(role);
       if (has) await i.member.roles.remove(role);
       else await i.member.roles.add(role);
-      await i.editReply(has ? 'Queue pings disabled.' : 'Queue pings enabled.');
+      await i.editReply(cardMessage(has ? 'Queue pings disabled.' : 'Queue pings enabled.', true));
       return;
     }
     if (action === 'check') {
@@ -129,7 +135,7 @@ export async function interact(ctx, i, run) {
         v.checked.push(id);
         s.set('season', v);
       }
-      await i.editReply('Checked in for Season ' + key + '.');
+      await i.editReply(cardMessage('Checked in for Season ' + key + '.', true));
       return;
     }
     if (action === 'form' && key === 'upload') {
@@ -138,7 +144,7 @@ export async function interact(ctx, i, run) {
 
       const file = await saveImage(ctx, i.fields.getUploadedFiles('image', true).first());
       s.tx(() => submitResult(s, m, id, file));
-      await i.editReply('Scoreboard submitted for ' + matchId + '.');
+      await i.editReply(cardMessage('Scoreboard submitted for ' + matchId + '.', true));
       return;
     }
     if (action === 'form' && key === 'report') {
@@ -178,14 +184,14 @@ export async function interact(ctx, i, run) {
         c,
         payload('Player report', '<@' + id + '>\n' + detail, btn('close:' + id, 'Close ticket')),
       );
-      await i.editReply('Your private ticket: <#' + c.id + '>');
+      await i.editReply(cardMessage('Your private ticket: <#' + c.id + '>', true));
       return;
     }
     if (action === 'close') {
       mod();
       check(s.get('ticket', key)?.channel === i.channelId, 'Ticket already closed.');
       s.notice('adminLogs', '<@' + id + '> closed report from <@' + key + '>');
-      await i.editReply('Closing ticket.');
+      await i.editReply(cardMessage('Closing ticket.', true));
       await i.channel.delete();
       s.del('ticket', key);
       return;
@@ -267,6 +273,16 @@ export async function interact(ctx, i, run) {
         s.put('match', m);
       });
     } else throw new Error('Unknown control.');
-    await i.editReply('Done.');
+    const result = action === 'form' ? key : action;
+    const summary = {
+      accessyes: 'Circuit Access approved.',
+      accessno: 'Access request rejected.',
+      yes: 'Result approved. Seasonal points updated.',
+      no: 'Result rejected. The submitting slot can upload again.',
+      draft: 'Both slots are ready. Players can join the BGMI room.',
+      cancel: 'Draft cancelled. The lobby is open again.',
+      start: 'Match starting. Moving players to their slot channels.',
+    };
+    await i.editReply(cardMessage(payload('Action recorded', summary[result]), true));
   });
 }

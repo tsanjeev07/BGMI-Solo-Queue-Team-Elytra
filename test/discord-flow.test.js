@@ -157,7 +157,7 @@ test('server bootstrap, role checks, 8-player queue, host buttons, approval and 
     path.join(ctx.data, 'access-example.json'),
     JSON.stringify({ ign: 'TestPlayer', uid: '1234567890' }),
   );
-  writeFileSync(path.join(ctx.data, 'bgmi-profile-example.jpg'), 'test fixture');
+  writeFileSync(path.join(ctx.data, 'bgmi-profile-example.webp'), 'test fixture');
   await send(admin, 'bootstrap', '+setup');
   assert.equal(guild.channels.cache.size, 0);
   await mapChannels();
@@ -166,8 +166,12 @@ test('server bootstrap, role checks, 8-player queue, host buttons, approval and 
     return guild.channels.cache.get(ref.channel).messages.cache.get(ref.message).body;
   }
   const access = posted('panel/access');
-  assert.equal(access.embeds[0].toJSON().fields[0].value, 'IGN: TestPlayer\nUID: 1234567890');
-  assert.equal(access.embeds[0].toJSON().image.url, 'attachment://' + access.files[0].name);
+  const sections = access.components[0].components;
+  assert.ok(sections.some((c) => c.content?.includes('IGN: TestPlayer\nUID: 1234567890')));
+  assert.equal(
+    sections.find((c) => c.type === 12).items[0].media.url,
+    'attachment://' + access.files[0].name,
+  );
   assert.ok(existsSync(access.files[0].attachment));
   const channels = guild.channels.cache.size;
   assert.equal(channels, 17);
@@ -232,22 +236,19 @@ test('server bootstrap, role checks, 8-player queue, host buttons, approval and 
   await sync(ctx);
   const reviewKey = 'review/' + m.id + '/1';
   const review = s.get('message', reviewKey);
-  const result = posted(reviewKey).embeds[0].toJSON();
+  const result = posted(reviewKey).components[0].components;
   assert.equal(
-    result.fields.find((f) => f.name === 'Slot 1  •  Claimed winner').value.split('\n').length,
-    4,
+    result.find((c) => c.content?.includes('Claimed winner')).content.split('\n').length,
+    5,
   );
-  assert.equal(result.image.url, 'attachment://score.png');
+  assert.equal(result.find((c) => c.type === 12).items[0].media.url, 'attachment://score.png');
   await assert.rejects(() => click(team[0], 'yes:' + m.id + ':1', review), /permission/);
   await click(admin, 'yes:' + m.id + ':1', review);
   await sync(ctx);
   assert.equal(s.season().phase, 'checkin');
-  assert.ok(
-    posted(reviewKey)
-      .embeds[0].toJSON()
-      .fields.some((f) => f.name === 'Slot 1  •  Winner'),
-  );
-  assert.equal(posted(reviewKey).components.length, 0);
+  const approved = posted(reviewKey).components[0].components;
+  assert.ok(approved.some((c) => c.content?.includes('Slot 1  •  Winner')));
+  assert.ok(!approved.some((c) => c.type === 1));
   assert.equal(s.player(m.slots[0][0]).points, 10);
   assert.equal(s.get('match', m.id).state, 'complete');
   await assert.rejects(() => click(admin, 'yes:' + m.id + ':1', review), /already/);
@@ -347,4 +348,65 @@ test('admin testing is restricted and operates independently of production recor
     () => adminAction(ctx, { ...i, member: member() }, 'result'),
     /Administrator/,
   );
+});
+
+test('admin preview and permission feedback keep content and controls inside a Discord card', async (t) => {
+  const { ctx, member, mapChannels } = server(t);
+  await mapChannels();
+  let message;
+  const i = {
+    member: member(true),
+    reply: async (b) => {
+      message = b;
+    },
+    update: async (b) => {
+      message = b;
+    },
+  };
+  await adminAction(ctx, i, 'map');
+  assert.ok(message.flags & 32768);
+  assert.ok(message.flags & 64);
+  assert.equal(message.components.length, 1);
+  const container = message.components[0];
+  assert.equal(container.type, 17);
+  assert.ok(container.components.some((c) => c.type === 1));
+  const c = ctx.guild.channels.cache.get(ctx.ids.approvals);
+  c.permissionOverwrites.cache.set('123', { id: '123', type: 0, allow: { has: () => true } });
+  await adminAction(ctx, i, 'check');
+  assert.ok(message.components[0].components.some((c) => c.content?.includes('<@&123>')));
+  assert.equal(message.content, undefined);
+});
+
+test('uploaded access screenshot appears inside the same panel after reconciliation', async (t) => {
+  const { ctx, member, mapChannels } = server(t);
+  await mapChannels();
+  const original = ctx.s.get('message', 'panel/access');
+  const png = Buffer.from('89504e470d0a1a0a', 'hex');
+  t.mock.method(globalThis, 'fetch', async () => new Response(png));
+  const file = { url: 'https://cdn.discordapp.com/attachments/test/example.png', size: png.length };
+  let preview;
+  const interaction = {
+    member: member(true),
+    deferReply: async () => {},
+    editReply: async (m) => {
+      preview = m;
+    },
+    fields: {
+      getTextInputValue: (key) => (key === 'ign' ? 'ExamplePlayer' : '9876543210'),
+      getUploadedFiles: () => ({ first: () => file }),
+    },
+  };
+  await adminAction(ctx, interaction, 'saveExample', null, (fn) => fn());
+  const saved = ctx.s.meta('accessExample');
+  assert.equal(
+    preview.components[0].components.find((c) => c.type === 12).items[0].media.url,
+    'attachment://' + saved.image,
+  );
+  assert.ok(existsSync(preview.files[0].attachment));
+  await sync(ctx);
+  const ref = ctx.s.get('message', 'panel/access');
+  assert.equal(original.message, ref.message);
+  const posted = ctx.guild.channels.cache.get(ref.channel).messages.cache.get(ref.message).body;
+  assert.ok(posted.components[0].components.some((c) => c.content?.includes('9876543210')));
+  assert.equal(posted.files[0].name, saved.image);
 });

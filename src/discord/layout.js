@@ -1,7 +1,6 @@
 import { ChannelType as T, PermissionFlagsBits as P } from 'discord.js';
 import { payload, btn, publish, board } from './ui.js';
-import { existsSync, readFileSync } from 'node:fs';
-import path from 'node:path';
+import { accessExample } from '../services/access-example.js';
 import { renderIfDue } from '../services/leaderboard.js';
 
 export const schema = {
@@ -176,8 +175,8 @@ export async function phasePermissions(ctx) {
 export function panelBodies(ctx) {
   const items = {
     access: payload(
-      'Player verification',
-      'To join ranked matches, send your exact BGMI IGN and permanent UID in this channel. Attach an **uncropped screenshot of your Basic Info screen** to the same message. Both details must be visible.',
+      'Verify your BGMI profile',
+      'Send one message with your player details and an uncropped profile screenshot.',
     ),
     rules: payload(
       'How to play',
@@ -203,26 +202,49 @@ export function panelBodies(ctx) {
       btn('ping', 'Toggle Queue Ping'),
     ),
   };
-  if (!ctx.accessExample) {
-    const config = path.join(ctx.data, 'access-example.json');
-    const sample = existsSync(config)
-      ? JSON.parse(readFileSync(config, 'utf8'))
-      : { ign: 'Your exact IGN', uid: 'Your BGMI UID' };
-    ctx.accessExample = { ign: String(sample.ign), uid: String(sample.uid) };
-  }
-  const example = existsSync(path.join(ctx.data, 'bgmi-profile-example.webp'))
-      ? 'bgmi-profile-example.webp'
-      : 'bgmi-profile-example.jpg',
-    image = path.join(ctx.data, example);
-  items.access.embeds[0].addFields({
-    name: 'Example submission',
-    value: 'IGN: ' + ctx.accessExample.ign + '\nUID: ' + ctx.accessExample.uid,
-  });
+  items.report.embeds[0]
+    .setDescription('Open a private ticket with Circuit staff.')
+    .addFields(
+      {
+        name: 'Choose the incident',
+        value: 'Select the match you played, then the player involved.',
+      },
+      {
+        name: 'Share evidence',
+        value: 'Describe what happened. Add screenshots or clips inside your ticket.',
+      },
+    );
+  items.upload.embeds[0]
+    .setDescription('One player from the winning slot submits the result.')
+    .addFields({
+      name: 'Match evidence',
+      value: 'Choose your match and attach the final scoreboard showing both slots.',
+    })
+    .setFooter({ text: 'Points are awarded after staff approval.' });
+  const sample = accessExample(ctx);
+  const example = items.access.embeds[0];
+  example.addFields(
+    {
+      name: 'Post in this channel',
+      value:
+        '```text\nIGN: ' +
+        (sample.ign ?? 'Your exact name') +
+        '\nUID: ' +
+        (sample.uid ?? 'Your permanent UID') +
+        '\n```',
+    },
+    {
+      name: 'Attach your profile',
+      value:
+        'Open **BGMI → Profile → Basic Info**. Attach the full screen with your IGN and UID visible.',
+    },
+  );
   items.access.attachments = [];
-  if (existsSync(image)) {
-    items.access.embeds[0].setImage('attachment://' + example);
-    items.access.files = [{ attachment: image, name: example }];
+  if (sample.file) {
+    example.setImage('attachment://' + sample.name);
+    items.access.files = [{ attachment: sample.file, name: sample.name }];
   }
+  example.setFooter({ text: 'Circuit staff review your submission before granting queue access.' });
   return items;
 }
 export async function panels(ctx) {

@@ -1,6 +1,7 @@
 import { panels, phasePermissions, chan, overwrites } from '../discord/layout.js';
 import { btn, payload, publish, slotFields } from '../discord/ui.js';
 import { syncVoice, join } from './voice.js';
+import { accessExample } from './access-example.js';
 import { evidencePath } from './evidence.js';
 
 async function reviewCard(ctx, key, target, data, file) {
@@ -64,7 +65,16 @@ async function syncResult(ctx, m) {
 async function flush(ctx) {
   for (const n of ctx.s.all('outbox').sort((a, b) => a.created - b.created)) {
     await publish(ctx, 'notice/' + n.id, chan(ctx, n.channel), {
-      content: n.content,
+      ...payload(
+        {
+          calling: 'Queue update',
+          updates: 'Season update',
+          adminLogs: 'Staff log',
+          verification: 'Result review',
+          access: 'Access review',
+        }[n.channel] ?? 'Arena Circuit',
+        n.content,
+      ),
       allowedMentions: { parse: [], users: n.users, roles: n.roles },
     });
     ctx.s.del('outbox', n.id);
@@ -82,12 +92,12 @@ async function flush(ctx) {
 }
 export async function sync(ctx) {
   if (!ctx.s.meta('configured')) return;
-  if (!ctx.s.meta('mappedAccessCards'))
+  if (!ctx.s.meta('containerAccessCards'))
     ctx.s.tx(() => {
       for (const a of ctx.s.all('access'))
         if (a.state === 'pending')
           ctx.s.put('access', { sourceChannel: ctx.ids.access, ...a, synced: false });
-      ctx.s.set('mappedAccessCards', true);
+      ctx.s.set('containerAccessCards', true);
     });
   const errors = [];
   const attempt = async (fn) => {
@@ -169,6 +179,13 @@ export async function repairMessages(ctx) {
     if (ch) {
       try {
         const msg = await ch.messages.fetch({ message: e.message, force: true });
+        if (e.id === 'panel/access') {
+          const expected = accessExample(ctx).name;
+          if (expected && !msg.attachments?.some((a) => a.name === expected)) {
+            e.hash = null;
+            ctx.s.put('message', e);
+          }
+        }
         if (e.id === 'panel/leaderboard' && !msg.pinned) {
           e.pinned = false;
           ctx.s.put('message', e);

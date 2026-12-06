@@ -1,3 +1,4 @@
+import { cardMessage } from '../discord/card-message.js';
 import { Routes, OverwriteType, PermissionFlagsBits as P } from 'discord.js';
 import {
   newLobby,
@@ -80,10 +81,12 @@ export async function join(ctx, member) {
   });
   if (member.voice.channelId === ctx.ids.join) {
     await member.voice.setChannel(c);
-    const notice = await c.send({
-      content: s.player(id).ign + ' joined · ' + m.players.length + '/8 players',
-      allowedMentions: { parse: [] },
-    });
+    const notice = await c.send(
+      cardMessage({
+        content: s.player(id).ign + ' joined · ' + m.players.length + '/8 players',
+        allowedMentions: { parse: [] },
+      }),
+    );
     s.put('temporaryNotice', { id: notice.id, channel: c.id, expires: Date.now() + 10000 });
     setTimeout(
       () =>

@@ -1,0 +1,17 @@
+{
+  "name": "arena-circuit",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.16.0"
+  },
+  "scripts": {
+    "start": "node index.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "0.1.80",
+    "discord.js": "14.28.1"
+  }
+}

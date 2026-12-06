@@ -4,7 +4,7 @@ import { eligible, changePhase, mention } from '../domain/circuit.js';
 import { currentLobby, isQueue, cancelMatch, repairVoice } from '../services/voice.js';
 import { structure, isAdmin, isMod } from './layout.js';
 import { repairMessages, repairTickets, sync } from '../services/sync.js';
-import { payload, btn, board, matchBody } from './ui.js';
+import { payload, btn, board, matchCard, matchStatus } from './ui.js';
 import { saveImage, evidencePath } from '../services/evidence.js';
 
 const targetId = (a) => a?.match(/^<@!?(\d+)>$/)?.[1];
@@ -34,10 +34,10 @@ export function page(s, player, owner, n = 0) {
       n + offset < 0 || n + offset >= pages,
     );
   return payload(
-    'Match history • ' + (n + 1) + '/' + pages,
+    '📋 Match history • ' + (n + 1) + '/' + pages,
     games
       .slice(10 * n, 10 * n + 10)
-      .map((m) => m.id + ' • ' + m.state)
+      .map((m) => '**' + m.id + '**  •  ' + matchStatus(m.state))
       .join('\n') || 'No matches.',
     button('Prev', -1),
     button('Next', 1),
@@ -231,8 +231,11 @@ export async function command(ctx, msg) {
   if (cmd === 'match') {
     const m = s.get('match', args[0]?.toUpperCase() ?? '');
     check(m?.started, 'Match not found.');
-    const b = payload('Match record', matchBody(m, true));
-    if (m.state === 'complete') b.files = [evidencePath(ctx, m.result.evidence)];
+    const b = matchCard(m);
+    if (m.state === 'complete') {
+      b.files = [evidencePath(ctx, m.result.evidence)];
+      b.embeds[0].setImage('attachment://' + m.result.evidence);
+    }
     await msg.reply(b);
     return;
   }
@@ -245,26 +248,32 @@ export async function command(ctx, msg) {
   }
   const season = s.season(),
     rank = (season.snapshot ?? s.ranking()).findIndex((x) => x.id === target) + 1;
-  await msg.reply(
-    payload(
-      p.ign + ' • Season ' + season.num,
-      [
-        'UID: ' + p.uid,
-        'Rank: ' + (rank || '—') + ' • Points: ' + p.points,
-        'W/L: ' +
-          p.wins +
-          '/' +
-          p.losses +
-          ' • Win rate: ' +
-          ((100 * p.wins) / (p.wins + p.losses || 1)).toFixed(1) +
-          '%',
-        'Matches played: ' +
-          history(s, target).filter((m) => m.season === season.num).length +
-          ' • Hosted: ' +
-          p.hosted,
-        'Cooldown: ' +
-          (p.cooldown > Date.now() ? '<t:' + Math.floor(p.cooldown / 1000) + ':R>' : 'None'),
-      ].join('\n'),
-    ),
+  const stats = payload(p.ign, 'Season ' + season.num + '  •  UID `' + p.uid + '`');
+  stats.embeds[0].addFields(
+    { name: 'Rank', value: rank ? '#' + rank : '—', inline: true },
+    { name: 'Points', value: String(p.points), inline: true },
+    {
+      name: 'Record',
+      value:
+        p.wins +
+        ' W  /  ' +
+        p.losses +
+        ' L  •  ' +
+        ((100 * p.wins) / (p.wins + p.losses || 1)).toFixed(1) +
+        '% win rate',
+    },
+    {
+      name: 'Matches',
+      value:
+        history(s, target).filter((m) => m.season === season.num).length +
+        ' played  •  ' +
+        p.hosted +
+        ' hosted',
+    },
+    {
+      name: 'Queue cooldown',
+      value: p.cooldown > Date.now() ? '<t:' + Math.floor(p.cooldown / 1000) + ':R>' : 'None',
+    },
   );
+  await msg.reply(stats);
 }

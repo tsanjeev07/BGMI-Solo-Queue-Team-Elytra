@@ -1,3 +1,4 @@
+import { existsSync, writeFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -138,7 +139,20 @@ test('server bootstrap, role checks, 8-player queue, host buttons, approval and 
   const { ctx, member, send, click } = server(t),
     { s, guild, ids } = ctx,
     admin = member(true);
+  writeFileSync(
+    path.join(ctx.data, 'access-example.json'),
+    JSON.stringify({ ign: 'TestPlayer', uid: '1234567890' }),
+  );
+  writeFileSync(path.join(ctx.data, 'bgmi-profile-example.jpg'), 'test fixture');
   await send(admin, 'bootstrap', '+setup');
+  function posted(key) {
+    const ref = s.get('message', key);
+    return guild.channels.cache.get(ref.channel).messages.cache.get(ref.message).body;
+  }
+  const access = posted('panel/access');
+  assert.equal(access.embeds[0].toJSON().fields[0].value, 'IGN: TestPlayer\nUID: 1234567890');
+  assert.equal(access.embeds[0].toJSON().image.url, 'attachment://' + access.files[0].name);
+  assert.ok(existsSync(access.files[0].attachment));
   const channels = guild.channels.cache.size;
   assert.equal(channels, 17);
   assert.equal(guild.roles.cache.size, 3);
@@ -191,11 +205,24 @@ test('server bootstrap, role checks, 8-player queue, host buttons, approval and 
   await send(admin, ids.adminCmd, '+stoplb');
   submitResult(s, m, m.slots[0][0], 'score.png');
   await sync(ctx);
-  const review = s.get('message', 'review/' + m.id + '/1');
+  const reviewKey = 'review/' + m.id + '/1';
+  const review = s.get('message', reviewKey);
+  const result = posted(reviewKey).embeds[0].toJSON();
+  assert.equal(
+    result.fields.find((f) => f.name === 'Slot 1  •  Claimed winner').value.split('\n').length,
+    4,
+  );
+  assert.equal(result.image.url, 'attachment://score.png');
   await assert.rejects(() => click(team[0], 'yes:' + m.id + ':1', review), /permission/);
   await click(admin, 'yes:' + m.id + ':1', review);
   await sync(ctx);
   assert.equal(s.season().phase, 'checkin');
+  assert.ok(
+    posted(reviewKey)
+      .embeds[0].toJSON()
+      .fields.some((f) => f.name === 'Slot 1  •  Winner'),
+  );
+  assert.equal(posted(reviewKey).components.length, 0);
   assert.equal(s.player(m.slots[0][0]).points, 10);
   assert.equal(s.get('match', m.id).state, 'complete');
   await assert.rejects(() => click(admin, 'yes:' + m.id + ':1', review), /already/);

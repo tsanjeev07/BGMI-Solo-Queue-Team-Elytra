@@ -9,7 +9,7 @@ import {
   maybeFreeze,
 } from '../domain/circuit.js';
 import { overwrites, chan } from '../discord/layout.js';
-import { publish, queuePanel, payload, matchBody } from '../discord/ui.js';
+import { publish, queuePanel, payload, matchCard } from '../discord/ui.js';
 
 const lobbyStates = ['queue', 'draft', 'starting'];
 export const inLobby = (m) => lobbyStates.includes(m.state);
@@ -284,8 +284,7 @@ export async function syncVoice(ctx, m) {
   else {
     if (m.state === 'starting') await starting(ctx, m);
     if (m.vc || m.slot0 || m.slot1) await cleanup(ctx, m);
-    if (m.started)
-      await publish(ctx, 'log/' + m.id, chan(ctx, 'logs'), payload('Match ' + m.id, matchBody(m)));
+    if (m.started) await publish(ctx, 'log/' + m.id, chan(ctx, 'logs'), matchCard(m));
   }
 }
 export function cancelMatch(ctx, m, actor) {

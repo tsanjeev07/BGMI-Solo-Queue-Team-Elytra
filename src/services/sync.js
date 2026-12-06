@@ -1,70 +1,65 @@
 import { panels, phasePermissions, chan, overwrites } from '../discord/layout.js';
-import { btn, payload, publish } from '../discord/ui.js';
+import { btn, payload, publish, slotFields } from '../discord/ui.js';
 import { syncVoice, join } from './voice.js';
 import { evidencePath } from './evidence.js';
 
-async function reviewCard(ctx, key, target, title, body, file, buttons, version) {
-  const data = payload(title, body, ...buttons);
-  if (file) {
-    data.files = [{ attachment: evidencePath(ctx, file), name: file }];
-    data.attachments = [];
-    data.embeds[0].setImage('attachment://' + file);
-  }
-  await publish(ctx, key, chan(ctx, target), data, version);
+async function reviewCard(ctx, key, target, data, file) {
+  data.files = [{ attachment: evidencePath(ctx, file), name: file }];
+  data.attachments = [];
+  data.embeds[0].setImage('attachment://' + file);
+  await publish(ctx, key, chan(ctx, target), data);
 }
 async function syncAccess(ctx, a) {
-  const wait = a.state === 'pending';
-  await reviewCard(
-    ctx,
-    'access/' + a.id,
-    'approvals',
-    'Access request • ' + a.state,
-    '<@' +
-      a.player +
-      '>\nIGN: ' +
-      a.ign +
-      '\nUID: ' +
-      a.uid +
-      (a.reason ? '\nReason: ' + a.reason : ''),
-    a.image,
-    wait
-      ? [btn('accessyes:' + a.id, '✅ Approve', 3), btn('accessno:' + a.id, '❌ Reject', 4)]
-      : [],
-    [a.state, a.reason],
+  const pending = a.state === 'pending';
+  const data = payload(
+    '🔐 Player verification',
+    pending
+      ? '**Pending review**'
+      : '**' + (a.state === 'approved' ? 'Approved' : 'Rejected') + '**',
+    ...(pending
+      ? [btn('accessyes:' + a.id, 'Approve', 3), btn('accessno:' + a.id, 'Reject', 4)]
+      : []),
   );
+  const embed = data.embeds[0];
+  embed.addFields(
+    { name: 'Player', value: '<@' + a.player + '>' },
+    { name: 'BGMI IGN', value: a.ign, inline: true },
+    { name: 'Permanent UID', value: a.uid, inline: true },
+  );
+  if (a.verifier) embed.addFields({ name: 'Reviewed by', value: '<@' + a.verifier + '>' });
+  if (a.reason) embed.addFields({ name: 'Reason', value: a.reason });
+  await reviewCard(ctx, 'access/' + a.id, 'approvals', data, a.image);
 }
 async function syncResult(ctx, m) {
   const r = m.result;
   if (!r) return;
-  const wait = m.state === 'review';
-  const status = wait
-    ? 'Pending'
+  const pending = m.state === 'review';
+  const status = pending
+    ? 'Pending review'
     : r.reason
       ? 'Rejected'
       : m.state === 'complete'
         ? 'Approved'
         : 'Cancelled';
-  await reviewCard(
-    ctx,
-    'review/' + m.id + '/' + r.attempt,
-    'verification',
-    m.id + ' • ' + status,
-    'Claimed winning slot: ' +
-      (r.side + 1) +
-      '\nSubmitted by <@' +
-      r.by +
-      '>' +
-      (r.verifier ? '\nReviewed by <@' + r.verifier + '>' : '') +
-      (r.reason ? '\nReason: ' + r.reason : ''),
-    r.evidence,
-    wait
+  const data = payload(
+    '⚔️ Match result  •  ' + m.id,
+    '**' + status + '**',
+    ...(pending
       ? [
           btn('yes:' + m.id + ':' + r.attempt, 'Approve', 3),
           btn('no:' + m.id + ':' + r.attempt, 'Reject', 4),
         ]
-      : [],
-    status,
+      : []),
   );
+  const embed = data.embeds[0];
+  embed.addFields(
+    { name: 'Host', value: '<@' + m.host + '>', inline: true },
+    { name: 'Uploaded by', value: '<@' + r.by + '>', inline: true },
+    ...slotFields(m.slots, r.side, status === 'Approved' ? 'Winner' : 'Claimed winner'),
+  );
+  if (r.verifier) embed.addFields({ name: 'Reviewed by', value: '<@' + r.verifier + '>' });
+  if (r.reason) embed.addFields({ name: 'Rejection reason', value: r.reason });
+  await reviewCard(ctx, 'review/' + m.id + '/' + r.attempt, 'verification', data, r.evidence);
 }
 async function flush(ctx) {
   for (const n of ctx.s.all('outbox').sort((a, b) => a.created - b.created)) {
@@ -87,6 +82,12 @@ async function flush(ctx) {
 }
 export async function sync(ctx) {
   if (!ctx.s.meta('configured')) return;
+  if (!ctx.s.meta('styledAccessCards'))
+    ctx.s.tx(() => {
+      for (const a of ctx.s.all('access'))
+        if (a.state === 'pending') ctx.s.put('access', { ...a, synced: false });
+      ctx.s.set('styledAccessCards', true);
+    });
   const errors = [];
   const attempt = async (fn) => {
     try {
@@ -114,6 +115,7 @@ export async function sync(ctx) {
   for (const d of ctx.s.all('reviewDecision'))
     await attempt(async () => {
       await syncResult(ctx, {
+        ...ctx.s.get('match', d.match),
         id: d.match,
         state: d.r.reason ? 'playing' : 'complete',
         result: d.r,

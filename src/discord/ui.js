@@ -10,7 +10,8 @@ export const btn = (id, label, style = ButtonStyle.Secondary) =>
 export const row = (...buttons) => new ActionRowBuilder().addComponents(...buttons);
 export const card = (title, description) =>
   new EmbedBuilder()
-    .setColor(0x25988b)
+    .setAuthor({ name: 'TEAM ELYTRA  /  ARENA CIRCUIT' })
+    .setColor(0x921d32)
     .setTitle(title)
     .setDescription(description || '—');
 export const payload = (title, body, ...buttons) => ({
@@ -18,43 +19,86 @@ export const payload = (title, body, ...buttons) => ({
   components: buttons.length ? [row(...buttons)] : [],
 });
 export const safeMentions = { parse: [] };
-export const board = (ctx) => ({
-  content: 'Season leaderboard • Top 64',
-  files: [{ attachment: boardPath(ctx), name: 'leaderboard.png' }],
-  attachments: [],
-  components: [row(btn('refresh', 'Refresh'))],
-});
-export function matchBody(m, full = false) {
-  const lines = [m.id + ' • ' + m.state, 'Host: ' + (m.host ? '<@' + m.host + '>' : 'unclaimed')];
-  if (m.slots)
-    m.slots.forEach((slot, i) =>
-      lines.push('**Slot ' + (i + 1) + '**  ' + slot.map((id) => '<@' + id + '>').join(' ')),
-    );
-  if (full) lines.push('Room ID: ' + (m.room ?? '—'));
+export function board(ctx) {
+  const updated = ctx.s.meta('boardUpdated', 0);
+  const data = payload('🏆 Season leaderboard', 'Top 64 players', btn('refresh', 'Refresh'));
+  data.embeds[0]
+    .setImage('attachment://leaderboard.png')
+    .setFooter({ text: 'Last updated' })
+    .setTimestamp(updated);
+  return {
+    ...data,
+    content: null,
+    files: [{ attachment: boardPath(ctx), name: 'leaderboard.png' }],
+    attachments: [],
+  };
+}
+export function rosterLines(ids) {
+  return ids.map((id, i) => i + 1 + '. <@' + id + '>').join('\n');
+}
+export function slotFields(slots, side, label) {
+  return (slots ?? []).map((ids, i) => ({
+    name: 'Slot ' + (i + 1) + (i === side ? '  •  ' + label : ''),
+    value: rosterLines(ids),
+  }));
+}
+export const matchStatus = (state) =>
+  ({
+    playing: 'Pending result',
+    review: 'Pending review',
+    complete: 'Approved',
+    cancelled: 'Cancelled',
+  })[state] ?? state;
+export function matchCard(m) {
+  const data = payload('⚔️ Match ' + m.id, '**' + matchStatus(m.state) + '**  •  BGMI 4v4 TDM');
+  const embed = data.embeds[0];
+  embed.addFields(
+    { name: 'Host', value: '<@' + m.host + '>', inline: true },
+    { name: 'Room ID', value: m.room ?? '—', inline: true },
+    { name: 'Started', value: '<t:' + Math.floor(m.started / 1000) + ':f>' },
+    ...slotFields(m.slots, m.state === 'complete' ? m.result.side : undefined, 'Winner'),
+  );
   if (m.state === 'complete')
-    lines.push(
-      'Winner: Slot ' + (m.result.side + 1) + ' • Approved by <@' + m.result.verifier + '>',
-    );
-  return lines.join('\n');
+    embed.addFields({ name: 'Verified by', value: '<@' + m.result.verifier + '>' });
+  return data;
 }
 export function queuePanel(m) {
   const buttons = [];
-  if (m.state === 'draft')
+  const drafting = m.state === 'draft',
+    remaining = 8 - m.players.length;
+  if (drafting)
     buttons.push(
       btn('start:' + m.id, '▶ Start Match', 3),
       btn('cancel:' + m.id, 'Cancel Draft', 4),
     );
-  if (m.state === 'queue' && m.players.length === 8 && m.host)
-    buttons.push(btn('draft:' + m.id, '🎲 Make Draft', 1));
-  const text = [
-    matchBody(m),
-    m.players.length + '/8 • ' + m.players.map((id) => '<@' + id + '>').join(' '),
-    m.host
-      ? 'Room ID: ' + m.room + ' • Password: ||' + m.pass + '||'
-      : 'Claim Host with +roomid <id> <password>.',
-  ];
-  if (Object.keys(m.grace).length) text.push('Waiting for disconnected players to return.');
-  return payload('Queue Match ' + m.number, text.join('\n'), ...buttons);
+  else if (!remaining && m.host) buttons.push(btn('draft:' + m.id, '🎲 Make Draft', 1));
+  const data = payload(
+    '⚔️ Queue Match ' + m.number,
+    '**BGMI 4v4 TDM**  •  **' + m.players.length + '/8 players**  •  ' + m.id,
+    ...buttons,
+  );
+  const embed = data.embeds[0];
+  embed.addFields(
+    {
+      name: 'Host',
+      value: m.host ? '<@' + m.host + '>' : 'Claim Host with `+roomid <id> <password>`.',
+    },
+    { name: 'Room ID', value: m.room ?? 'Waiting for Host', inline: true },
+  );
+  if (m.host) embed.addFields({ name: 'Password', value: '||' + m.pass + '||', inline: true });
+  if (drafting) embed.addFields(...slotFields(m.slots));
+  else
+    embed.addFields({ name: 'Players', value: rosterLines(m.players) || 'Waiting for players.' });
+  let status = remaining
+    ? 'Waiting for ' + remaining + ' more player' + (remaining === 1 ? '' : 's') + '.'
+    : drafting
+      ? 'Join your assigned slot in BGMI.'
+      : m.host
+        ? 'Host can now make the draft.'
+        : 'Waiting for a Host.';
+  if (Object.keys(m.grace).length) status = 'Waiting for disconnected players to return.';
+  embed.setFooter({ text: status });
+  return data;
 }
 export function fingerprint(value) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');

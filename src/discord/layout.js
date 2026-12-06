@@ -1,5 +1,7 @@
 import { ChannelType as T, PermissionFlagsBits as P } from 'discord.js';
 import { payload, btn, publish, board } from './ui.js';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import { renderIfDue } from '../services/leaderboard.js';
 
 export const schema = {
@@ -169,36 +171,58 @@ export async function panels(ctx) {
   renderIfDue(ctx);
   const items = {
     access: payload(
-      'Request Circuit Access',
-      'Send one message with two lines: IGN: your exact name and UID: your permanent BGMI UID. Attach one uncropped profile screenshot.',
+      '🔐 Player verification',
+      'To join ranked matches, send your exact BGMI IGN and permanent UID in this channel. Attach an **uncropped screenshot of your Basic Info screen** to the same message. Both details must be visible.',
     ),
     rules: payload(
-      'Arena Circuit • BGMI 4v4 TDM',
-      'Join JOIN QUEUE after verification. Claim Host with +roomid <id> <password>. At 8/8 the Host drafts balanced slots. Join your assigned slot in BGMI, then the Host starts the match. Winners upload the end screen. Win +10, loss −5, floor 0. After draft, use +afk @player for a 60-second vote. Five other roster votes are required.',
+      '🗺️ How to play',
+      '**1. Join the queue**\nAfter verification, join <#' +
+        ctx.ids.join +
+        '>. Any player can claim Host with `+roomid <id> <password>`.\n\n**2. Play your slot**\nAt 8/8, the Host makes the draft. Join your assigned BGMI slot and wait for the Host to start.\n\n**3. Submit the result**\nOne player from the winning slot uploads the scoreboard in <#' +
+        ctx.ids.upload +
+        '>. An approved win earns 10 points. A loss costs 5 points, down to zero.\n\n**AFK after the draft?** Use `+afk @player`. Five other players must vote within 60 seconds.',
     ),
     upload: payload(
-      'Submit match evidence',
-      'A player from the winning slot can upload the end-screen scoreboard.',
+      '📥 Upload match result',
+      'One player from the **winning slot** should enter the Match ID and attach the end-screen scoreboard. A Circuit Mod will review it.',
       btn('upload', 'Upload Result', 1),
     ),
     report: payload(
-      'Report a player',
-      'Open a private ticket with Circuit staff.',
-      btn('report', 'Report Player'),
+      '❗ Report a player',
+      'Select **Report Player**, identify the player and describe what happened. Attach screenshots or other proof in the private ticket that opens for you and Circuit staff.',
+      btn('report', 'Report Player', 4),
     ),
     calling: payload(
-      'Queue calls',
-      'Use the button to opt in or out of @Queue Ping.',
+      '📣 Queue calls',
+      'Get a ping when players are filling a lobby. Use the button again to turn queue pings off.',
       btn('ping', 'Toggle Queue Ping'),
     ),
   };
+  if (!ctx.accessExample) {
+    const config = path.join(ctx.data, 'access-example.json');
+    const sample = existsSync(config)
+      ? JSON.parse(readFileSync(config, 'utf8'))
+      : { ign: 'Your exact IGN', uid: 'Your BGMI UID' };
+    ctx.accessExample = { ign: String(sample.ign), uid: String(sample.uid) };
+  }
+  const example = 'bgmi-profile-example.jpg',
+    image = path.join(ctx.data, example);
+  items.access.embeds[0].addFields({
+    name: 'Example submission',
+    value: 'IGN: ' + ctx.accessExample.ign + '\nUID: ' + ctx.accessExample.uid,
+  });
+  items.access.attachments = [];
+  if (existsSync(image)) {
+    items.access.embeds[0].setImage('attachment://' + example);
+    items.access.files = [{ attachment: image, name: example }];
+  }
   for (const [k, b] of Object.entries(items)) await publish(ctx, 'panel/' + k, chan(ctx, k), b);
   await publish(
     ctx,
     'panel/leaderboard',
     chan(ctx, 'leaderboard'),
     board(ctx),
-    s.meta('rendered', 0),
+    [s.meta('rendered', 0), s.meta('boardUpdated', 0)],
     true,
   );
   const v = s.season();
@@ -208,8 +232,10 @@ export async function panels(ctx) {
       'checkin/' + v.num,
       chan(ctx, 'updates'),
       payload(
-        'Season ' + v.num + ' check-in',
-        v.phase === 'checkin' ? 'Top 64 and standby #65–75: check in here.' : 'Check-in closed.',
+        '📋 Season ' + v.num + ' check-in',
+        v.phase === 'checkin'
+          ? '**Ranks 1–64 and standby ranks 65–75**\nSelect Check In to confirm you can play in the auction and playoffs.'
+          : 'Check-in closed.',
         ...(v.phase === 'checkin' ? [btn('check:' + v.num, 'Check In', 3)] : []),
       ),
     );

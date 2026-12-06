@@ -18,6 +18,10 @@ npm start
 
 Use one running instance per data directory. Keep `data/` on persistent writable storage across restarts and deployments. The PNG renderer uses a prebuilt native package. Keep npm optional dependencies enabled and use a standard Linux x64 or ARM64 Node image with a sans-serif font installed.
 
+## Access panel example
+
+To display your own example, place `access-example.json` (with string fields `ign` and `uid`) and `bgmi-profile-example.jpg` in the bot’s data directory, then restart. The bot edits the existing access panel. Without these files, it displays the submission format.
+
 ## First season
 
 1. As an Administrator, run `+setup` in a channel the bot can read. Assign **Circuit Mod** to your staff. After setup, run staff commands in **#admin-cmds**. If setup is interrupted, use `+repair`. If #admin-cmds itself was deleted, an admin can run repair in another visible channel.
